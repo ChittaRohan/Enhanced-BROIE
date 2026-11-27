@@ -132,7 +132,7 @@ Defaults:
 - Our whole-image split protocol differs from published SSL benchmarks, so absolute numbers are not directly comparable.
 - Vaihingen has no real georeference, so its polygon positions are approximate.
 
-## Reference
+## References
 
 - S. S. Nampoothiri, A. P. Byju, L. Bruzzone, "A novel boundary aware semi-supervised adversarial learning framework for region-of-interest extraction," *IEEE IGARSS*, 2025.
 - F. Rottensteiner et al., "The ISPRS benchmark on urban object classification and 3D building reconstruction," *ISPRS Annals*, I-3, 2012.
