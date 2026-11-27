@@ -1,0 +1,9 @@
+,baseline,baseline,baseline,baseline,semi-supervised,semi-supervised,semi-supervised,semi-supervised
+,obj_precision,obj_recall,obj_F1,centroid_err_m,obj_precision,obj_recall,obj_F1,centroid_err_m
+cls,,,,,,,,
+Impervious surfaces,0.23321,0.38344,0.29002,1.87201,0.29901,0.46319,0.36342,1.47374
+Building,0.66423,0.79825,0.7251,1.09207,0.73469,0.78947,0.7611,0.99482
+Low vegetation,0.39434,0.45753,0.42359,0.96932,0.4268,0.49807,0.45969,0.95003
+Tree,0.58182,0.52138,0.54995,0.68478,0.61306,0.51629,0.56053,0.79858
+Car,0.95634,0.91574,0.9356,0.11735,0.944,0.92489,0.93435,0.11627
+Clutter,0.17568,0.26585,0.21155,0.43812,0.21858,0.2454,0.23121,0.46066

@@ -1,0 +1,131 @@
+\chapter{Literature Review/ Existing System}
+\label{ch:lit}
+
+\section{Existing System Study}
+
+\subsection{Review of existing Research work}
+
+\paragraph{The baseline: BROIE.}
+BROIE~\cite{broie} treats ROI extraction from high-resolution imagery as a semi-supervised adversarial problem. A U-Net generator with an EfficientNet encoder produces the mask. A Segmentation and Edge Refinement (SAER) module predicts the mask and its boundary jointly, so that the boundary loss sharpens edges. A patch discriminator judges whether a predicted mask looks like a real annotation. For unlabelled images, predictions above a confidence threshold $\tau$ are kept as pseudo-labels. The framework was evaluated on the WHU Building, EORSSD and Vaihingen datasets with RGB input, and attention inside the network is local channel-and-spatial attention in the spirit of CBAM~\cite{cbam}. Its strength is the explicit treatment of boundaries in a label-scarce setting. Its limits, which motivate this project, are the RGB-only input, the local attention and the absence of any geographic output.
+
+\paragraph{Semi-supervised semantic segmentation.}
+Self-training with pseudo-labels~\cite{pseudolabel} is the simplest form of SSL. The mean-teacher idea~\cite{meanteacher}, in which a slowly moving exponential average of the student produces the targets, made it far more stable. FixMatch~\cite{fixmatch} established the weak-to-strong recipe used by most current methods: predict on a weakly augmented view, keep confident pixels and train the student on a strongly augmented view of the same image. UniMatch~\cite{unimatch} and cross pseudo supervision~\cite{cps} refine this with feature perturbations and two co-trained networks. Hung et al.~\cite{hung2018adv} were the first to use a discriminator to decide which pseudo-labelled regions to trust, which is the idea BROIE adapts.
+
+In remote sensing, MUCA~\cite{wang2025muca} adds multi-scale uncertainty consistency and cross teacher--student attention and evaluates on ISPRS Potsdam and LoveDA. DWL~\cite{huang2024dwl} decouples the heads for labelled and unlabelled data to reduce confirmation bias and ranks pseudo-labels with class-wise memory banks. Xin et al.~\cite{xin2024perturb} perturb features inside a mean teacher and use entropy-guided contrastive learning. RSProtoSemiSeg~\cite{sun2025protoseg} models each class as a Gaussian mixture prototype. CSSP~\cite{liu2026cssp} trains a transformer with an easy-to-hard curriculum and difficulty-adaptive ClassMix on Potsdam, Vaihingen and Inria. DBMatch~\cite{huang2024dbmatch} debiases logits for building footprints, and RS-MTDF~\cite{song2025rsmtdf} distils several teachers. All of these work on RGB input. None of them repairs pseudo-labels at boundaries geometrically; they either keep or drop pixels.
+
+\paragraph{Multispectral and multimodal fusion.}
+Audebert et al.~\cite{audebert2018beyond} showed on Potsdam and Vaihingen that fusing IRRG with digital surface model (DSM) information in a two-branch network improves urban segmentation, especially for vegetation and cars. MSSARFNet~\cite{wang2024mssarfnet} splits channels into spectral and spatial attention paths and merges them with a multi-scale convolutional fusion (MCF) block. That block inspired the name, though not the internals, of our fusion module. MFMINet~\cite{chen2026mfminet} fuses IRRG and nDSM through cross-layer modules and self-attention. Luo et al.~\cite{luo2025fusion} review hyperspectral--multispectral fusion and point out persistent problems with misregistration and with fused results that cannot be checked when no reference is available. These fusion networks are fully supervised and need complete annotations for every modality.
+
+\paragraph{Attention for irregular objects.}
+CBAM~\cite{cbam} and squeeze-and-excitation~\cite{senet} re-weight features locally. Coordinate attention~\cite{coordatt} factorises pooling along height and width, so positional information along each axis is kept at almost no cost. Deformable convolution~\cite{dcn} and deformable attention~\cite{deformabledetr} let each location sample a few learned positions anywhere in the feature map. MDANet~\cite{zuo2022mdanet} brought deformable attention to high-resolution remote-sensing segmentation, and DTSU-Net~\cite{zhang2024dtsunet} uses deformable self- and cross-attention for hyperspectral data. Gayathri et al.~\cite{gayathri2026lulc} place dual position and channel attention at a U-Net bottleneck for land-cover mapping. MSSDMPA-Net~\cite{bose2023mssdmpa} uses multi-scale probability-guided pooling for roads and buildings.
+
+\paragraph{Boundary refinement.}
+BaAFN~\cite{chen2025baafn} aligns up-sampled features with learned offsets and adds a contrastive boundary loss. SegFix~\cite{segfix} is the closest work to our ORPL idea. It learns, for each boundary pixel, a direction pointing to the interior of its object and replaces the unreliable boundary prediction with the more reliable interior one, as a post-processing step on fully supervised outputs. ORPL moves this idea \emph{inside} the semi-supervised loop and applies it to the teacher's pseudo-labels rather than to final predictions.
+
+Table~\ref{tab:litsurvey} summarises the surveyed works together with the measures they report. Note that published numbers on Potsdam and Vaihingen are \emph{not} directly comparable: papers differ in split (official tiles vs.\ random patches), label ratio, class set (with or without clutter), resolution and whether eroded boundaries are ignored. For that reason Chapter~\ref{ch:results} compares methods under one fixed protocol rather than copying numbers across papers.
+
+{\footnotesize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.35cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{2.1cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{1.75cm}>{\raggedright\arraybackslash}p{3.5cm}@{}}
+\caption[Literature survey summary]{Literature survey summary: data, approach, reported performance measures and the gap relevant to this project.}\label{tab:litsurvey}\\
+\toprule
+\# & Work (venue, year) & Data & Approach & Measures & Limitation for our setting\\
+\midrule
+\endfirsthead
+\toprule
+\# & Work (venue, year) & Data & Approach & Measures & Limitation for our setting\\
+\midrule
+\endhead
+\midrule\multicolumn{6}{r}{\footnotesize continued on next page}\\
+\endfoot
+\bottomrule
+\endlastfoot
+1 & BROIE~\cite{broie} (base paper) & WHU, EORSSD, Vaihingen & U-Net + EfficientNet, SAER (mask + edge), $\tau$-filtered pseudo-labels, patch discriminator & IoU, F1 & RGB only; local attention; no geo output\\
+2 & MSSARFNet~\cite{wang2024mssarfnet} (JSTARS 2024) & MUUFL, Houston, Trento & multi-branch spectral/spatial attention + MCF fusion & OA, AA, $\kappa$ & fully supervised; heavy multi-path compute\\
+3 & Cheng et al.~\cite{cheng2026review} (JSTARS 2026) & DOTA, DIOR, xView & review of RS object detection, CNN/ViT/Mamba & mAP & detection boxes, not pixel masks\\
+4 & Luo et al.~\cite{luo2025fusion} (Inf.\ Fusion 2025) & CAVE, Chikusei & review of HS--MS fusion networks & PSNR, SAM, ERGAS & image fusion only, no segmentation\\
+5 & Gayathri et al.~\cite{gayathri2026lulc} (IJSAEM 2026) & GID-15 & MobileNet U-Net, bottleneck position + channel attention & OA, mIoU & single sensor; supervised\\
+6 & MUCA~\cite{wang2025muca} (TGRS 2025) & Potsdam, LoveDA & mean teacher, multi-scale uncertainty consistency, cross T--S attention & mIoU & RGB only; no boundary repair\\
+7 & BaAFN~\cite{chen2025baafn} (JSTARS 2025) & four RS datasets & offset-aligned feature fusion, contrastive boundary loss & mIoU, F1 & fully supervised\\
+8 & DTSU-Net~\cite{zhang2024dtsunet} (JSTARS 2024) & WHU-OHS & spectral attention + deformable self/cross attention & OA, mIoU & fully supervised; hyperspectral only\\
+9 & CSSP~\cite{liu2026cssp} (Remote Sens.\ 2026) & Potsdam, Vaihingen, Inria & curriculum SSL transformer, DA-ClassMix & mIoU & heavy ViT; no boundary losses\\
+10 & Xin et al.~\cite{xin2024perturb} (Sensors 2024) & Potsdam, iSAID & feature-perturbed mean teacher + contrastive learning & mIoU & RGB only; no fusion\\
+11 & DWL~\cite{huang2024dwl} (ISPRS J.\ 2024) & Potsdam, LoveDA, DeepGlobe & decoupled heads, ranking-weighted pseudo-labels & mIoU & single sensor; keep/drop only\\
+12 & RSProtoSemiSeg~\cite{sun2025protoseg} (ISPRS J.\ 2025) & three RS benchmarks & Gaussian-mixture prototypes, mixture contrastive loss & mIoU & costly; weak on fine boundaries\\
+13 & DBMatch~\cite{huang2024dbmatch} (TGRS 2024) & Inria, Massachusetts, GF-7 & logit debiasing for building SSL & IoU, F1 & binary buildings only\\
+14 & Semi-MeshSeg~\cite{zi2025meshseg} (JAG 2025) & SUM, seMet & all-pseudo-label SSL on 3D meshes & OA, mIoU & 3D meshes, not rasters\\
+15 & MFMINet~\cite{chen2026mfminet} (iScience 2026) & Vaihingen, Potsdam & IRRG + nDSM cross-layer fusion, self-attention & OA, mF1, mIoU & fully supervised\\
+16 & MDANet~\cite{zuo2022mdanet} (TGRS 2022) & VHR aerial images & deformable attention on ResNet-50 & OA, mF1, mIoU & fully supervised; RGB\\
+17 & SegFix~\cite{segfix} (ECCV 2020) & Cityscapes, ADE20K & boundary-to-interior offsets as post-processing & mIoU, boundary F & applied after training, not to pseudo-labels\\
+\end{longtable}
+}
+
+\subsection{Review of Existing Tools/Products}
+Several mature tools already let analysts segment imagery, but none of them combines the four properties this project needs. Table~\ref{tab:tools} compares them.
+\begin{itemize}
+  \item \textbf{ArcGIS Pro (Image Analyst deep-learning tools)} trains and runs pixel classifiers on multiband rasters and writes georeferenced outputs. Training is fully supervised and needs exported labelled chips.
+  \item \textbf{QGIS with deep-learning plug-ins} (for example, plug-ins that run ONNX segmentation models) brings inference into an open-source GIS. Training happens elsewhere, and the models are mostly RGB.
+  \item \textbf{Google Earth Engine} offers pixel-wise classical classifiers (random forest, CART, SVM) on satellite stacks at planetary scale. It is excellent for 10\,m imagery but not designed for centimetre-level object boundaries.
+  \item \textbf{TorchGeo} and \textbf{MMSegmentation} are research libraries. TorchGeo handles georeferenced multiband data loading; MMSegmentation provides strong supervised models. Neither ships a semi-supervised, boundary-aware training loop for multispectral input.
+  \item \textbf{SAM-based tools} (e.g.\ segment-geospatial) produce class-agnostic masks from prompts with no training at all. They return regions without semantic class labels and work on RGB.
+\end{itemize}
+
+\begin{table}[!htbp]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Feature comparison of existing tools with the proposed framework ({\checkmark} = supported out of the box, $\circ$ = partially or through extra work, -- = not supported).}
+\label{tab:tools}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Tool & \makecell{Learns from\\unlabelled data} & \makecell{Uses NIR /\\indices} & \makecell{Boundary-\\aware} & \makecell{Georeferenced\\vector output} & \makecell{Pixel classes\\at 5--10\,cm}\\
+\midrule
+ArcGIS Pro deep learning & -- & \checkmark & -- & \checkmark & \checkmark\\
+QGIS + DL plug-ins & -- & $\circ$ & -- & \checkmark & \checkmark\\
+Google Earth Engine & -- & \checkmark & -- & \checkmark & --\\
+TorchGeo / MMSegmentation & $\circ$ & $\circ$ & -- & $\circ$ & \checkmark\\
+SAM-based tools & \checkmark & -- & \checkmark & \checkmark & --\\
+BROIE~\cite{broie} & \checkmark & -- & \checkmark & -- & \checkmark\\
+\textbf{\ours{} (ours)} & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Research Gap/ Scope for improvement and innovation}
+From the survey we identified the following limitations that existing systems leave open.
+\begin{itemize}
+  \item \textbf{Spectral information is unused in semi-supervised RS segmentation.} The SSL methods above work on RGB, while the fusion methods are fully supervised. We found no method that fuses NIR and spectral indices \emph{and} learns from unlabelled tiles.
+  \item \textbf{Attention is local in label-scarce boundary-aware models.} BROIE-style models rely on CBAM-like attention, while long-range deformable attention has been studied mainly in fully supervised settings.
+  \item \textbf{Boundary pixels are thrown away, not repaired.} Confidence filtering removes most boundary pixels from the pseudo-labels. Boundary-to-interior offset refinement exists only as a supervised post-processing step.
+  \item \textbf{Results stop at masks.} Very few papers export polygons in a map projection or evaluate object-level localisation.
+  \item \textbf{Weak evaluation practice.} Single runs, random patch splits that leak neighbouring pixels between train and test, and no confidence intervals make many reported gains hard to trust.
+\end{itemize}
+
+\noindent\textbf{1. Gaps addressed in Phase I.}
+\begin{enumerate}[label=(\alph*)]
+  \item Multispectral semi-supervised learning: a dual-stream encoder with cross-fusion at five scales, trained with a mean teacher on unlabelled tiles.
+  \item Long-range context: coordinate attention plus two deformable-attention blocks at the bottleneck.
+  \item Boundary-aware pseudo-labels: the ORPL repair step, with a full diagnostic against ground-truth (oracle) offsets.
+  \item Geospatial localisation: GeoTIFF, GeoJSON, Shapefile and CSV export, plus object-level F1 and centroid error.
+  \item Rigorous protocol: whole-orthophoto splits, three paired seeds, bootstrap confidence intervals and a nine-variant ablation.
+\end{enumerate}
+
+\noindent\textbf{2. Gaps planned for Phase II.}
+\begin{enumerate}[label=(\alph*)]
+  \item Making ORPL effective by learning better offsets (dedicated high-resolution offset decoder, distance-transform supervision, iterative rectification).
+  \item Completing the with/without-ORPL comparison on Vaihingen at all ratios and adding a satellite-scale dataset.
+  \item Uncertainty-aware pseudo-labels and lighter models for faster inference on large mosaics.
+\end{enumerate}
+
+\section{Problem Statement and Contributions}
+\begin{enumerate}
+  \item \textbf{Problem Statement.} Given a very high-resolution multispectral aerial orthophoto collection in which only a small fraction (10--50\%) of training tiles carries pixel-level labels, learn a multi-class segmentation model that (i) uses both optical and near-infrared or height information, (ii) captures long-range spatial context, (iii) keeps object boundaries accurate despite noisy pseudo-labels, and (iv) returns its output as georeferenced vector polygons. The model must beat a supervised network of the same architecture trained only on the labelled tiles, by a statistically reliable margin, on spatially separate test orthophotos.
+
+  \item \textbf{Research Contributions.}
+  \begin{enumerate}[label=(C\arabic*)]
+    \item \textbf{A multispectral semi-supervised architecture.} Dual EfficientNet-B0 streams merged by a Multispectral Cross-Fusion block at all five scales, coordinate and deformable attention at the bottleneck, and a sequential edge $\rightarrow$ segmentation $\rightarrow$ offset SAER head with a full-resolution refinement path (12.56\,M parameters).
+    \item \textbf{Offset-Rectified Pseudo-Labels (ORPL).} A training-time, label-free repair of boundary pseudo-labels using the network's own boundary-to-interior offsets. It comes with an oracle-based diagnostic that separates the value of the idea from the quality of the learned offsets.
+    \item \textbf{A reproducible evaluation} on Potsdam and Vaihingen at three label ratios. It uses whole-orthophoto splits, paired seeds, bootstrap confidence intervals, a nine-variant ablation, boundary F1, object-level F1 and calibration error. The semi-supervised gain is significant in all six settings (+0.98 to +6.73 mIoU points).
+    \item \textbf{An end-to-end geospatial output} that mosaics adjacent test tiles, vectorises and simplifies regions, re-projects them to WGS-84 and exports GIS-ready files, evaluated by object-level matching and centroid error in metres.
+  \end{enumerate}
+\end{enumerate}

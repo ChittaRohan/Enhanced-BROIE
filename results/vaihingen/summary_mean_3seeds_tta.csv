@@ -1,0 +1,10 @@
+ratio,model,mIoU,mIoU5_no_clutter,OA,mF1,Kappa,BF1,delta_mIoU_pts,bootstrap_95CI
+50:50,Supervised baseline,58.93±1.10,70.71,84.74,68.69,79.73,54.31,,
+50:50,Enhanced BROIE (with ORPL),59.90±0.31,71.88,85.50,69.39,80.73,53.35,+0.98,"[+0.65, +1.39]"
+50:50,Enhanced BROIE (without ORPL),59.93,71.92,85.54,,,52.93,,
+30:70,Supervised baseline,59.03±0.35,70.84,84.62,68.80,79.55,54.30,,
+30:70,Enhanced BROIE (with ORPL),60.09±0.08,72.11,85.54,69.52,80.78,55.42,+1.06,"[+0.75, +1.49]"
+30:70,Enhanced BROIE (without ORPL),60.11,72.13,85.68,,,55.08,,
+10:90,Supervised baseline,52.93±1.28,63.51,81.27,63.97,75.11,44.70,,
+10:90,Enhanced BROIE (with ORPL),59.65±0.23,71.58,85.05,69.22,80.13,55.64,+6.73,"[+6.13, +8.44]"
+10:90,Enhanced BROIE (without ORPL),58.68,70.42,84.38,,,54.78,,

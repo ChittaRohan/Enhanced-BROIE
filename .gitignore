@@ -1,0 +1,18 @@
+# data and large artefacts are never committed
+data/
+cache/
+*.pth
+*.pt
+*.npz
+*.tif
+*.tiff
+*.zip
+predicted_geotiffs/
+results/**/seed_*/
+.ipynb_checkpoints/
+__pycache__/
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz

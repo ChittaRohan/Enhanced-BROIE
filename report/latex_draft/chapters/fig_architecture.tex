@@ -1,0 +1,40 @@
+% TikZ drawing of the Enhanced BROIE generator (as implemented in the notebooks)
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=1.0cm, inner sep=3pt, line width=0.5pt},
+  enc/.style={box, fill=blue!7, draw=blue!60!black, minimum width=2.2cm},
+  fus/.style={box, fill=orange!12, draw=orange!70!black},
+  att/.style={box, fill=violet!10, draw=violet!70!black, minimum width=2.7cm},
+  dec/.style={box, fill=teal!10, draw=teal!60!black},
+  head/.style={box, fill=red!8, draw=red!60!black},
+  io/.style={box, fill=gray!10, draw=gray!60!black},
+  arr/.style={-{Stealth[length=2.2mm]}, line width=0.55pt},
+  skip/.style={-{Stealth[length=2mm]}, line width=0.5pt, dashed, teal!60!black}
+]
+% ---------------- row 1: inputs, encoders, fusion, bottleneck ----------------
+\node[io, minimum width=2.1cm] (in) at (0,0) {Input tile\\$256{\times}256$\\B, G, R, NIR};
+\node[io, minimum width=2.0cm] (rgbin) at (3.0, 1.0) {Optical stream\\R, G, B};
+\node[io, minimum width=2.0cm] (nirin) at (3.0,-1.0) {Spectral stream\\NIR, NDVI, NDWI};
+\node[enc] (erg) at (5.9, 1.0) {EfficientNet-B0\\5 feature scales};
+\node[enc] (enr) at (5.9,-1.0) {EfficientNet-B0\\5 feature scales};
+\node[fus, minimum width=2.5cm, minimum height=3.0cm] (mcf) at (9.1,0) {\textbf{MCF} at each\\of 5 scales\\[2pt] cross-gating\\RGB$\leftrightarrow$NIR\\1$\times$1 fusion\\DW conv d=1,2,3\\+ SE, residual};
+\node[att] (ca) at (12.6, 0.75) {Coordinate attention\\$320{\times}16{\times}16$};
+\node[att] (da) at (12.6,-0.75) {2$\times$ deformable\\attention block\\8 heads $\times$ 4 points};
+\draw[arr] (in.east) -- ++(0.25,0) |- (rgbin.west);
+\draw[arr] (in.east) -- ++(0.25,0) |- (nirin.west);
+\draw[arr] (rgbin) -- (erg); \draw[arr] (nirin) -- (enr);
+\draw[arr] (erg.east) -- ([yshift=1.0cm]mcf.west);
+\draw[arr] (enr.east) -- ([yshift=-1.0cm]mcf.west);
+\draw[arr] (mcf.east) -- ++(0.25,0) |- (ca.west);
+\draw[arr] (ca) -- (da);
+% ---------------- row 2: decoder, SAER, full-res head, outputs ----------------
+\node[dec, minimum width=3.0cm, minimum height=1.4cm] (dec) at (12.6,-3.4) {\textbf{Decoder}\\4 up-blocks\\256$\to$128$\to$64$\to$32 ch.\\$16^2 \to 128^2$};
+\node[head, minimum width=3.7cm, minimum height=1.4cm] (saer) at (8.4,-3.4) {\textbf{Enhanced SAER}\\ECA + spatial attention\\$\to$ edge branch $E$\\$\to$ edge-gated segmentation\\$\to$ offset branch $O$ ($\pm$8 px)};
+\node[head, minimum width=2.6cm, minimum height=1.4cm] (full) at (4.5,-3.4) {Full-resolution\\residual head\\(stem on input bands)};
+\node[io, minimum width=2.1cm, minimum height=1.4cm] (out) at (0.9,-3.4) {$P$: $C{\times}256^2$ classes\\$E$: boundary map\\$O$: offset field};
+\draw[arr] (da.south) -- (dec.north);
+\draw[skip] (mcf.south) -- (9.1,-2.25) -- node[above, font=\sffamily\tiny, text=teal!50!black]{skips from fused scales $\tfrac12$--$\tfrac1{16}$} (11.7,-2.25) -- (11.7,-2.7);
+\draw[arr] (dec.west) ++(0,-0.25) -- ([yshift=-0.25cm]saer.east);
+\draw[arr] (saer) -- (full);
+\draw[arr] (full) -- (out);
+\end{tikzpicture}

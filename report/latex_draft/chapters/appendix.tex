@@ -1,0 +1,69 @@
+\chapter{Implementation of the Key Modules}
+\label{app:code}
+
+The full implementation is a set of self-contained Jupyter notebooks, one per dataset and label ratio, named \texttt{Enhanced\_BROIE\_Potsdam\_SSL\_}\-\texttt{<ratio>\_v1.ipynb} and \texttt{Enhanced\_BROIE\_Vaihingen\_SSL\_}\-\texttt{<ratio>\_v1.ipynb}. They share the same code and differ only in the data loader and the configuration cell. This appendix lists the parts that implement the contributions of Chapter~\ref{ch:proposed}, lightly shortened for print.
+
+\section*{A.1 Multispectral Cross-Fusion (MCF)}
+\begin{lstlisting}
+class MCF(nn.Module):
+    """Cross-gating of the two streams, 1x1 fusion, multi-scale depthwise convs (d=1,2,3) + SE, residual."""
+    def __init__(self, c):
+        super().__init__()
+        self.g_rgb = nn.Sequential(nn.Conv2d(c, c, 1), nn.Sigmoid())
+        self.g_nir = nn.Sequential(nn.Conv2d(c, c, 1), nn.Sigmoid())
+        self.reduce = ConvBNAct(2 * c, c, 1)
+        self.ms = nn.ModuleList([nn.Sequential(ConvBNAct(c, c, 3, d=d, groups=c), ConvBNAct(c, c, 1)) for d in (1, 2, 3)])
+        self.merge = ConvBNAct(3 * c, c, 1, act=False)
+        self.se = nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Conv2d(c, max(8, c // 8), 1), nn.SiLU(),
+                                nn.Conv2d(max(8, c // 8), c, 1), nn.Sigmoid())
+    def forward(self, r, n):
+        gr, gn = self.g_rgb(n), self.g_nir(r)                 # each stream is gated by the OTHER stream
+        f = self.reduce(torch.cat([r + r * gr, n + n * gn], 1))
+        m = self.merge(torch.cat([b(f) for b in self.ms], 1))
+        return F.silu(f + m * self.se(m))
+\end{lstlisting}
+
+\section*{A.2 Offset-Rectified Pseudo-Labels (ORPL)}
+\begin{lstlisting}
+@torch.no_grad()
+def orpl(prob, off_px, rectify=True):
+    hard = prob.argmax(1)                                     # raw pseudo-mask
+    band = boundary_band(hard, CFG["ORPL_BAND_K"])            # 5x5 class-change band
+    refined = prob
+    if rectify:
+        moved = off_px.norm(dim=1, keepdim=True) >= 0.5       # sub-pixel offsets = no correction
+        rect = sample_with_offsets(refined, off_px)           # bilinear look-up at p + O(p)
+        better = rect.max(1, keepdim=True)[0] > refined.max(1, keepdim=True)[0] + 1e-3
+        refined = torch.where((band > 0) & moved & better, rect, refined)
+    conf, yhat = refined.max(1)
+    return dict(hard=hard, band=band[:, 0], refined=refined, yhat=yhat, W=conf)
+\end{lstlisting}
+
+\section*{A.3 One semi-supervised training step (abridged)}
+\begin{lstlisting}
+with torch.no_grad():                                         # 1) weak view -> teacher -> ORPL -> keep mask
+    seg_t, _, off_t = teacher(xu)
+    o = orpl(torch.softmax(seg_t.float(), 1), off_t.float() * CFG["OFFSET_MAX"], v["orpl"])
+    for c in torch.unique(o["yhat"]).tolist():
+        status[c] = 0.99 * status[c] + 0.01 * o["W"][o["yhat"] == c].mean()
+    tau_c = torch.clamp(CFG["TAU"] * status / status[present].max(), min=CFG["TAU_MIN"], max=CFG["TAU"])
+    keep = (o["W"] >= tau_c[o["yhat"]]).float()
+    gate = discriminator_gate(Dnet, o["yhat"], xu, xu.shape[-2:]) if use_gate else torch.ones_like(o["W"])
+    weight = o["W"] * keep * gate
+ks, fl = rand_dihedral(xu.size(0))                            # 2) strong view, labels follow the geometry
+xg = apply_dihedral(xu, ks, fl); xs = strong_spectral(xg)
+ys = apply_dihedral(o["yhat"], ks, fl); ws = apply_dihedral(weight, ks, fl)
+M, j = cutmix_mask(xu.size(0), S, S, CFG["CUTMIX_P"], device)
+xs, xg_m, ys, ws = mix_img(xs, M, j), mix_img(xg, M, j), mix_map(ys, M, j), mix_map(ws, M, j)
+seg_a, edge_a, off_a = student(torch.cat([xl, xs], 0))       # 3) student step
+sup, _ = supervised_loss(seg_a[:Bl], edge_a[:Bl], off_a[:Bl], yl)
+l_u = (F.cross_entropy(seg_a[Bl:].float(), ys, reduction="none") * ws).mean()
+l_geo = pseudo_geo_loss(edge_a[Bl:], off_a[Bl:], ys, ws)
+d_out = Dnet(straight_through_onehot(torch.softmax(seg_a[Bl:].float(), 1)), xg_m)
+adv = F.binary_cross_entropy_with_logits(d_out, torch.ones_like(d_out))
+lam_u = CFG["LAMBDA_UNSUP"] * math.exp(-5 * (1 - min(1.0, step / ramp_steps)) ** 2)
+loss = sup + lam_u * (l_u + CFG["LAMBDA_GEO_U"] * l_geo) + CFG["LAMBDA_ADV"] * adv
+\end{lstlisting}
+
+\section*{A.4 Reproducing the results}
+Open the notebook for the desired dataset and ratio, set \texttt{DATA\_ROOT} to the folder containing the ISPRS files, and run all cells. The first run builds a patch cache. The unit tests then run, followed by the supervised twin and the semi-supervised model for seeds 42, 43 and 44, the ablations (10:90 notebooks) and all figures and exports. Results are written to \texttt{results/<run\_name>/} as \texttt{results.json}, CSV tables, figures and the \texttt{geospatial/} folder. Interrupted runs resume automatically from the last saved epoch. The input data is only read, never modified.

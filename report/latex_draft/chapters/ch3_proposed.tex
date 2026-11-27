@@ -1,0 +1,242 @@
+\chapter{Proposed Work}
+\label{ch:proposed}
+
+\section{Proposed Work}
+The gaps in Chapter~\ref{ch:lit} point to one requirement. A label-efficient segmenter for aerial imagery should see more than RGB, look further than a local window, treat boundaries as first-class citizens during \emph{semi-supervised} training and hand back something a GIS can use. \ours{} keeps the three pillars of BROIE (an EfficientNet-based generator, a SAER head that reasons about edges, and a discriminator that judges pseudo-labels) and rebuilds each of them around these requirements:
+
+\begin{itemize}
+  \item the single RGB encoder becomes \textbf{two EfficientNet-B0 streams}, one optical and one spectral, merged by a \textbf{Multispectral Cross-Fusion (MCF)} block at every scale;
+  \item CBAM-like attention is replaced by \textbf{coordinate attention and two deformable-attention blocks} at the bottleneck;
+  \item the SAER head becomes \textbf{sequential}. It predicts edges first, then segmentation gated by those edges, then a boundary-to-interior \textbf{offset field}, and a full-resolution path restores fine detail;
+  \item the confidence-filtered pseudo-labels of BROIE become \textbf{EMA-teacher pseudo-labels with class-adaptive thresholds}, an \textbf{image-conditioned discriminator gate} and our boundary repair step \textbf{ORPL};
+  \item a \textbf{geospatial module} turns predictions into georeferenced rasters and WGS-84 polygons.
+\end{itemize}
+The novel element is ORPL. Every pseudo-label repair method we found in the survey decides only whether to keep or drop a pixel. ORPL instead moves information from the confident interior of a region to its uncertain edge, using geometry that the network learns from the labelled tiles.
+
+\subsection{Objectives of the Proposed Work}
+\textbf{Primary objectives}
+\begin{enumerate}[label=O\arabic*.]
+  \item Build the multispectral semi-supervised network and show a statistically significant mIoU gain over the identical network trained only on labelled tiles, on two datasets and three label ratios (target: 95\% bootstrap CI excluding zero).
+  \item Design ORPL and quantify its effect on pseudo-label accuracy inside the boundary band, both with learned offsets and with ground-truth (oracle) offsets.
+  \item Export predictions as GIS-ready polygons and measure object-level F1 (IoU $\geq 0.5$) and centroid error in metres.
+\end{enumerate}
+\textbf{Secondary objectives}
+\begin{enumerate}[label=O\arabic*.,resume]
+  \item Measure the contribution of each component (NIR stream, MCF, deformable attention, ORPL, discriminator gate, strong augmentation) through a controlled ablation.
+  \item Keep the model small enough to train on a 6\,GB laptop GPU (target $<$15\,M parameters, $<$4\,GB peak memory).
+  \item Report boundary F1, calibration error and per-class results, not only mIoU.
+\end{enumerate}
+
+\section{Methodology}
+
+\subsection{Overview of the Approach:}
+Figure~\ref{fig:pipeline} shows the complete pipeline. The orthophotos are cut into $256\times256$ patches. Whole orthophotos are assigned to train, validation or test, and inside the training set only a fraction of patches keeps its labels. A student network learns from the labelled batch with a supervised loss. In parallel, an exponential-moving-average (EMA) copy of the student, the \emph{teacher}, predicts on the unlabelled patches. Its predictions are repaired by ORPL, filtered by class-adaptive thresholds and weighted by the discriminator gate, and then used as targets for the student on a strongly augmented version of the same patch. At test time the teacher predicts with flip test-time augmentation (TTA). The predictions are stitched per orthophoto and turned into polygons.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{pd_pipeline.jpg}
+\caption[End-to-end semi-supervised pipeline as implemented]{End-to-end semi-supervised pipeline as implemented (drawn by the notebook from its own configuration; Potsdam 10:90 shown). Green: labelled path; orange: unlabelled path with EMA teacher, ORPL and strong view; red: discriminator; blue: inference and geospatial export.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Dataset Selection:}
+We use the two ISPRS 2D semantic labelling benchmarks~\cite{isprs2012}. Both provide very high-resolution true orthophotos, a near-infrared channel, six-class pixel labels and a long history of use in the segmentation literature, which makes them natural choices for a multispectral study.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Datasets used and how they were prepared.}
+\label{tab:datasets}
+\begin{tabular}{@{}p{3.6cm}p{5.6cm}p{5.6cm}@{}}
+\toprule
+ & ISPRS Potsdam & ISPRS Vaihingen\\
+\midrule
+Sensor bands & R, G, B, NIR (true orthophoto) & IR, R, G (false colour) + DSM\\
+Native GSD & 5\,cm, 38 tiles of $6000\times6000$ px & 9\,cm, 16 labelled areas of varying size\\
+Used GSD & 10\,cm (2$\times$ down-sampled) & 9\,cm (native)\\
+Patches ($256^2$, no overlap) & 4,598 (121 per orthophoto, 25.6\,m side) & 1,046 (23\,m side)\\
+Optical stream & R, G, B & IR, R, G\\
+Spectral stream & NIR, NDVI, NDWI & IR, NDVI, height (DSM $-$ local ground)\\
+Split unit & whole orthophoto (26 / 6 / 6) & whole area (10 / 3 / 3)\\
+Train / val / test patches & 3,146 / 726 / 726 & 622 / 178 / 246\\
+Labelled patches (10/30/50\%) & 315 / 944 / 1,573 & 62 / 187 / 311\\
+Georeference & true, UTM 33N (EPSG:32633) & none in files; approximate placement\\
+Classes & \multicolumn{2}{l}{impervious surfaces, building, low vegetation, tree, car, clutter}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Class balance.} On Potsdam the labelled pixels are 29.6\% impervious surfaces, 25.9\% building, 22.8\% low vegetation, 15.3\% tree, 1.8\% car and 4.7\% clutter, so cars and clutter are rare. On Vaihingen, clutter is almost absent from the three test areas (2 labelled pixels). Its IoU is therefore 0 for every model, which lowers six-class mIoU on Vaihingen by a constant factor of $5/6$ without changing any comparison. We report six-class mIoU for consistency and give the five-class value where it helps interpretation.
+
+\textbf{Why whole-orthophoto splits.} Neighbouring patches of one orthophoto share illumination, roof styles and even individual objects cut by the patch border. A random patch split therefore leaks information from train to test and inflates scores. Assigning complete orthophotos (or Vaihingen areas) to one split avoids this. The test sets are six Potsdam orthophotos (2\_14, 4\_13, 6\_9, 6\_14, 7\_8, 7\_12) and three Vaihingen areas (1, 3, 13). The labelled subset is drawn inside the training orthophotos with a fixed seed, and the unlabelled patches have their labels set to the ignore value 255. Labels are not merely hidden; they are physically removed from the training tensors.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{pd_samples.jpg}
+\caption[Potsdam training patches]{Potsdam training patches. Columns: true colour, false colour (NIR-R-G), NIR band, NDVI, NDWI and ISPRS label. NDVI clearly separates trees and grass from roofs and roads that look similar in RGB.}
+\label{fig:samples}
+\end{figure}
+
+\textbf{Preprocessing.} Each patch is stored as four bands in $[0,1]$. Inside the model, the spectral indices are computed on the fly:
+\begin{equation}
+\mathrm{NDVI}=\frac{\rho_{\mathrm{NIR}}-\rho_{R}}{\rho_{\mathrm{NIR}}+\rho_{R}+\epsilon},\qquad
+\mathrm{NDWI}=\frac{\rho_{G}-\rho_{\mathrm{NIR}}}{\rho_{G}+\rho_{\mathrm{NIR}}+\epsilon}.
+\end{equation}
+All six channels are z-scored with means and standard deviations computed on the training patches only and clipped to $[-6,6]$. Class weights for the cross-entropy loss are inversely related to the labelled-pixel frequency and normalised to mean 1. For every labelled patch we also derive two geometric targets (Figure~\ref{fig:preproc}): a boundary band $B$ (pixels whose $k\times k$ neighbourhood contains more than one class) and an offset field $O^{*}$ that gives, for each non-interior pixel, the displacement in pixels to the nearest pixel of its \emph{own} class lying at least 2\,px inside that class region, searched within 8\,px.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{pd_preproc.jpg}
+\caption[Input streams and training targets for one Potsdam patch]{Input streams and training targets for one Potsdam patch. Top: RGB stream and the three spectral-stream channels (NIR, NDVI, NDWI). Bottom: ground truth, boundary band (edge target), offset magnitude and the offset field, whose arrows point into the own-class interior.}
+\label{fig:preproc}
+\end{figure}
+
+\textbf{Augmentation.} Labelled patches receive a random dihedral transform (rotations by $90^\circ$ and flips). The \emph{strong} view of an unlabelled patch receives a dihedral transform, a per-band gain in $[0.9,1.1]$, brightness scaling in $[0.85,1.15]$ with a small offset, Gaussian sensor noise (up to 3\% relative), random band dropout ($p=0.1$) and CutMix~\cite{cutmix} with probability 0.5 (25--50\% of the area). The pseudo-label and its weight undergo exactly the same geometric transform and mixing, so they stay aligned with the strong image.
+
+\subsection{Algorithm/Model Design:}
+Figure~\ref{fig:arch} shows the generator. It is the same network for the student and the teacher.
+
+\begin{figure}[!htbp]
+\centering
+\resizebox{\textwidth}{!}{\input{chapters/fig_architecture}}
+\caption[Architecture of the \ours{} generator (12.56\,M parameters)]{Architecture of the \ours{} generator (12.56\,M parameters). For Vaihingen the optical stream is IR-R-G and the spectral stream is IR, NDVI and nDSM height. All five encoder scales are fused by MCF; the fused features feed the decoder skips, and the deepest one passes through coordinate and deformable attention.}
+\label{fig:arch}
+\end{figure}
+
+\textbf{Dual-stream encoder.} Both streams are ImageNet-initialised EfficientNet-B0 trunks~\cite{efficientnet} that return five feature maps with 16, 24, 40, 112 and 320 channels. The last down-sampling is replaced by dilation (output stride 16), so the bottleneck keeps a $16\times16$ grid for a $256\times256$ patch. Using two separate trunks rather than simply stacking six channels into one lets the spectral stream develop its own filters; the ImageNet RGB filters are a poor fit for NDVI.
+
+\textbf{Multispectral Cross-Fusion (MCF).} At every scale $s$ the two feature maps $F_r$ and $F_n$ gate each other, are fused, and are refined at three receptive fields:
+\begin{align}
+g_r &= \sigma(W_r * F_n), \qquad g_n = \sigma(W_n * F_r),\\
+F &= \phi_{1\times1}\big([\,F_r \odot (1+g_r)\,;\; F_n \odot (1+g_n)\,]\big),\\
+M &= \psi_{1\times1}\big([\,\mathrm{DW}_{d=1}(F);\ \mathrm{DW}_{d=2}(F);\ \mathrm{DW}_{d=3}(F)\,]\big),\\
+F_{\text{fused}} &= \mathrm{SiLU}\big(F + M\odot \mathrm{SE}(M)\big),
+\end{align}
+where $\mathrm{DW}_d$ is a depth-wise $3\times3$ convolution with dilation $d$ followed by a point-wise convolution, and SE is squeeze-and-excitation~\cite{senet}. Cross-gating lets the NIR stream highlight, for example, vegetation pixels in the RGB features and vice versa, while the residual form means a useless gate can be learned away.
+
+\textbf{Bottleneck attention.} Coordinate attention~\cite{coordatt} first pools the $320\times16\times16$ map along each axis separately and re-weights it with two direction-aware gates. Two deformable-attention blocks~\cite{deformabledetr} follow. Each one applies a depth-wise positional convolution, then multi-head deformable attention, then a feed-forward layer, with residual connections and group normalisation. For a query position $p_q$,
+\begin{equation}
+\mathrm{DA}(x)_q=W_o\sum_{h=1}^{8}\sum_{k=1}^{4}A_{hqk}\,W_v\,x\big(p_q+\Delta p_{hqk}\big),\qquad \sum_k A_{hqk}=1,
+\end{equation}
+where the offsets $\Delta p_{hqk}$ and weights $A_{hqk}$ are predicted from the query feature and $x(\cdot)$ is sampled bilinearly. The offsets are initialised on rings in eight directions, so the module starts by looking around the pixel and learns where to look from there. With only 32 sampled points per query, the cost stays linear in the number of pixels, unlike full self-attention.
+
+\textbf{Decoder and Enhanced SAER.} Four up-sampling blocks (256, 128, 64 and 32 channels) restore resolution to $128\times128$ using the fused skips. The Enhanced SAER then works \emph{sequentially} on the 32-channel map. First, efficient channel attention~\cite{ecanet} and a $7\times7$ spatial attention produce a shared feature $a$. An edge branch predicts the boundary logit $E$. The segmentation branch receives $a$ concatenated with the edge features multiplied by $\sigma(E)$, so class decisions are explicitly informed by where the edges are. Finally, an offset branch reads the segmentation and edge features and outputs $O=8\tanh(\cdot)$ pixels. A light full-resolution head combines up-sampled SAER features with a shallow stem on the raw input bands and adds a residual correction to the class logits at $256\times256$. This head is initialised to zero, so training starts from plain up-sampling.
+
+\textbf{Discriminator.} A PatchGAN~\cite{pix2pix} with spectral normalisation~\cite{spectralnorm} ($4\times4$ convolutions with 64, 128, 256 and 1 channels; 0.67\,M parameters) receives a one-hot label map concatenated with the four-band image. Conditioning on the image is important: the discriminator must judge whether a label map is plausible \emph{for this image}, not just whether it looks like a typical label map.
+
+\subsection{Tools and Technologies:}
+\begin{table}[!htbp]
+\centering\small
+\caption{Software and hardware used.}
+\label{tab:tools_used}
+\begin{tabular}{@{}lp{10.2cm}@{}}
+\toprule
+Component & Used for\\
+\midrule
+Python 3, Jupyter (VS Code) & experiment notebooks, one notebook per dataset and label ratio\\
+PyTorch 2 + CUDA 12, AMP & model, training loops, mixed-precision training\\
+torchvision & EfficientNet-B0 ImageNet weights\\
+NumPy, SciPy, pandas & patch cache, metrics, bootstrap, result tables\\
+rasterio, Shapely, GeoPandas & GeoTIFF I/O, affine transforms, vectorisation, re-projection, Shapefile\\
+scikit-learn, Matplotlib & t-SNE of features, all figures\\
+Hardware (Potsdam) & laptop with NVIDIA GeForce RTX 4050 Laptop GPU (6\,GB VRAM)\\
+Hardware (Vaihingen) & Google Colab, NVIDIA Tesla T4 (16\,GB), results synced to Google Drive\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{System design.} The software is organised as one self-contained notebook per experiment, with numbered cells that mirror the system-design modules. Cells cover configuration; dataset discovery and a one-time patch cache; the spatial split; normalisation and class weights; the GPU augmentation pipeline; the model; the losses; ORPL, discriminator and EMA; evaluation utilities; unit tests; the training loops; a resumable experiment runner; and then results, ablations, figures and geospatial export. Eight unit tests run before any training: offset-target direction, zero-offset ORPL identity, strong-view alignment, EMA identity, metrics on a known confusion matrix, the ignore-aware boundary band, a geo round trip, and over-fitting eight tiles. The notebook stops if any of them fails. Every trained model, history and result table is saved to disk, so an interrupted run resumes from the last finished epoch and the data never has to be modified.
+
+\subsection{Algorithm or Model Description}
+\textbf{Supervised loss.} For a labelled batch with ground truth $Y$,
+\begin{equation}
+\mathcal{L}_{\text{sup}}=\mathrm{CE}_w(P,Y)+0.5\,\mathcal{L}_{\text{Dice}}(P,Y)+0.3\,\mathcal{L}_{\text{edge}}(E,B)+0.3\,\mathcal{L}_{\text{off}}(O,O^{*}),
+\end{equation}
+where $\mathrm{CE}_w$ is class-weighted cross-entropy, $\mathcal{L}_{\text{Dice}}$ is the multi-class Dice loss~\cite{vnet} over classes present in the batch, $\mathcal{L}_{\text{edge}}$ is binary cross-entropy (positive weight 3) plus Dice on the boundary band, and
+\begin{equation}
+\mathcal{L}_{\text{off}}=\frac{\sum_{p\in B}\big\|O(p)-O^{*}(p)\big\|_{\text{smooth-}\ell_1}}{|B|}+\frac{\sum_{p\in B}\big(1-\cos(O(p),O^{*}(p))\big)}{|B|}.
+\end{equation}
+The cosine term was added after early versions learned offsets with the right length but the wrong direction.
+
+\textbf{Offset-Rectified Pseudo-Labels.} Let $P_w$ and $O_w$ be the teacher's class probabilities and offsets for an unlabelled patch. ORPL (Algorithm~\ref{alg:orpl}) only touches pixels in the $5\times5$ boundary band of the teacher's own argmax map. For such a pixel $p$ it looks up the teacher's distribution at the interior point $p+O_w(p)$. If that distribution is more confident than the one at $p$, it replaces it. The intuition is that the interior of a building is easy, its outline is hard, and the offset tells us which interior the outline pixel belongs to. Sub-pixel offsets are ignored, and the replacement is accepted only when it increases confidence, so ORPL with zero offsets is exactly the identity (one of our unit tests).
+
+\begin{algorithm}[H]
+\caption{Offset-Rectified Pseudo-Labels (ORPL), applied to every unlabelled batch}
+\label{alg:orpl}
+\begin{algorithmic}[1]
+\Require teacher probabilities $P_w\in[0,1]^{C\times H\times W}$, teacher offsets $O_w$ (pixels), band size $k=5$
+\Ensure pseudo-label $\hat Y$, reliability $W$
+\State $\tilde Y \gets \arg\max_c P_w$ \Comment{raw pseudo-mask}
+\State $\mathcal{B}\gets$ pixels whose $k\times k$ neighbourhood in $\tilde Y$ holds more than one class
+\State $R \gets P_w$
+\ForAll{$p \in \mathcal{B}$ with $\|O_w(p)\|\ge 0.5$}
+  \State $q \gets P_w\big(p+O_w(p)\big)$ \Comment{bilinear look-up toward own-class interior}
+  \If{$\max_c q_c > \max_c R_c(p) + 10^{-3}$}
+     \State $R(p)\gets q$ \Comment{accept only a more confident interior distribution}
+  \EndIf
+\EndFor
+\State $\hat Y \gets \arg\max_c R$, \quad $W \gets \max_c R$
+\State \Return $\hat Y, W$
+\end{algorithmic}
+\end{algorithm}
+
+\textbf{Class-adaptive thresholds and discriminator gate.} A single threshold starves rare classes of pseudo-labels, because the teacher is rarely very confident about cars. We keep a running mean $s_c$ of the reliability $W$ for each class $c$ and set
+\begin{equation}
+\tau_c=\mathrm{clip}\Big(\tau\,\frac{s_c}{\max_{c'} s_{c'}},\ \tau_{\min},\ \tau\Big),\qquad \tau=0.85,\ \tau_{\min}=0.6 .
+\end{equation}
+A pixel is kept if $W(p)\ge\tau_{\hat Y(p)}$. After a three-epoch warm-up, the discriminator's per-pixel realism score $s=\sigma(D(\hat Y, x))$, up-sampled to full size, provides a soft gate
+\begin{equation}
+G=0.5+0.5\,\mathrm{clip}(s/\bar s,\,0,\,1)\in[0.5,1]
+\end{equation}
+that down-weights regions whose pseudo-label looks implausible relative to the rest of the batch. The gate is bounded below by 0.5, so a still-learning discriminator can never remove a region entirely.
+
+\textbf{Unsupervised and total loss.} With $x^{s}$ the strong view and $\hat Y^{s}, W^{s}, K^{s}, G^{s}$ the transformed pseudo-label, reliability, keep mask and gate,
+\begin{align}
+\mathcal{L}_{u}&=\frac{1}{|\Omega|}\sum_{p}W^{s}(p)\,K^{s}(p)\,G^{s}(p)\;\mathrm{CE}\big(P^{s}(p),\hat Y^{s}(p)\big),\\
+\mathcal{L}&=\mathcal{L}_{\text{sup}}+\lambda_u(t)\,\big(\mathcal{L}_{u}+0.5\,\mathcal{L}_{\text{geo}}\big)+0.005\,\mathcal{L}_{\text{adv}},\qquad \lambda_u(t)=e^{-5(1-\min(1,t/T_r))^2},
+\end{align}
+where $\mathcal{L}_{\text{geo}}$ applies the edge and offset losses to the kept pseudo-label pixels, $\mathcal{L}_{\text{adv}}$ asks the discriminator to accept the student's strong-view prediction (passed as a straight-through one-hot map), and $T_r$ is five epochs. The discriminator itself is trained with real = ground truth (label smoothing 0.9) and fake = teacher pseudo-labels and student predictions. After each student step, the teacher's weights \emph{and} its BatchNorm statistics are updated as $\theta_t\leftarrow\alpha\theta_t+(1-\alpha)\theta_s$ with $\alpha=\min(1-\tfrac{1}{\text{step}+1},0.999)$~\cite{meanteacher}. Algorithm~\ref{alg:train} summarises one training step.
+
+\begin{algorithm}[H]
+\caption{One semi-supervised training step of \ours}
+\label{alg:train}
+\begin{algorithmic}[1]
+\Require labelled batch $(x_l,Y)$, unlabelled batch $x_u$, student $f_s$, teacher $f_t$, discriminator $D$
+\State $x_l, Y \gets$ random dihedral transform
+\State $(P_w,O_w)\gets f_t(x_u)$ \Comment{weak view, no gradient}
+\State $(\hat Y, W)\gets \textsc{ORPL}(P_w,O_w)$; \ $K\gets[\,W\ge\tau_{\hat Y}\,]$; update $\tau_c$
+\State $G\gets$ discriminator gate (after warm-up) else 1
+\State $x^s,\hat Y^s,(WKG)^s\gets$ dihedral $\rightarrow$ spectral jitter $\rightarrow$ CutMix applied consistently
+\State $(P,E,O)\gets f_s([x_l; x^s])$
+\State $\mathcal{L}\gets\mathcal{L}_{\text{sup}}+\lambda_u(\mathcal{L}_u+0.5\mathcal{L}_{\text{geo}})+0.005\mathcal{L}_{\text{adv}}$; update $f_s$ (AdamW, grad-clip 5)
+\State $f_t \gets \mathrm{EMA}(f_t, f_s)$ including BatchNorm buffers
+\State update $D$ with real $=(Y,x_l)$, fake $=(\hat Y,x_u)$ and student prediction
+\end{algorithmic}
+\end{algorithm}
+
+\textbf{Geospatial localisation.} Each test patch keeps the affine transform of its source orthophoto, so every prediction is written as a GeoTIFF in the source coordinate reference system (UTM zone 33N for Potsdam). Adjacent patches of each test orthophoto are mosaicked before vectorisation. Without this step, a building cut by a patch border would appear as two objects. Connected regions of each class larger than 50\,px are converted to polygons with the \texttt{shapes} routine of rasterio, simplified with a 0.3\,m tolerance, re-projected to WGS-84 and exported as GeoJSON, an ESRI Shapefile and a CSV of attributes (class, area, centroid latitude and longitude, source tile). For evaluation, predicted and ground-truth regions of at least 250\,px are matched one-to-one per class at IoU $\geq0.5$. Matched pairs give object precision, recall and F1, plus the mean distance between their centroids in metres.
+
+\subsection{Expected Outcomes}
+\begin{itemize}
+  \item A consistent, significant mIoU gain of the semi-supervised model over its supervised twin, largest when labels are scarcest (10\%), because that is where unlabelled data has most to add.
+  \item Better boundaries (boundary F1) and better objects (object F1, lower centroid error), since both the edge-aware head and the extra data act at object outlines.
+  \item A measurable increase in boundary-band pseudo-label accuracy from ORPL. Its size depends on the quality of the learned offsets, which the oracle experiment bounds from above.
+  \item Polygon layers that open directly in QGIS and overlay correctly on base maps (Potsdam).
+\end{itemize}
+
+\subsection{Advantages of the Proposed Work}
+\begin{itemize}
+  \item \textbf{Uses the sensor fully.} NIR and indices are fused at all scales, not appended as an afterthought.
+  \item \textbf{Label-efficient.} Unlabelled tiles contribute through a stable EMA teacher, with class-adaptive thresholds that keep rare classes such as cars in play.
+  \item \textbf{Boundary-centred.} Edges are predicted explicitly, guide segmentation and drive the pseudo-label repair.
+  \item \textbf{Compact.} 12.56\,M parameters in the generator, about 6\,ms per $256^2$ tile at inference and under 4\,GB of GPU memory during semi-supervised training.
+  \item \textbf{Usable output.} Georeferenced rasters and polygons with object-level quality figures.
+  \item \textbf{Trustworthy evaluation.} Paired seeds, confidence intervals, unit tests and a supervised twin trained for at least as many steps, so the gains cannot come from extra training time.
+\end{itemize}
+
+\subsection{Limitations and Assumptions}
+\begin{itemize}
+  \item \textbf{Compute.} All Potsdam experiments ran on a single 6\,GB laptop GPU. This forced a batch size of 6, a 2$\times$ down-sampling of Potsdam to 10\,cm, at most 50 semi-supervised epochs of 300 steps and ablations with one seed and a 15-epoch budget.
+  \item \textbf{Offset quality bounds ORPL.} ORPL can only be as good as the learned offsets. If they point in the wrong direction, a rectified pixel can become wrong. Section~\ref{sec:orpl_results} quantifies this.
+  \item \textbf{Approximate Vaihingen coordinates.} The distributed Vaihingen files have no georeference, so Vaihingen polygons are placed approximately. Their shapes and areas are exact, but absolute coordinates are not.
+  \item \textbf{Assumptions.} Labelled and unlabelled tiles come from the same sensor, season and city (no domain shift), and the ISPRS labels are treated as correct even though they contain known errors at boundaries.
+\end{itemize}

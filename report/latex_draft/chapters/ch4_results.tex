@@ -1,0 +1,440 @@
+\chapter{Experimentation and Result Analysis}
+\label{ch:results}
+
+This chapter explains how \ours{} was evaluated and what the experiments show. We first describe the setup, data, metrics and design of the experiments. We then report the main results on both datasets, per-class and qualitative results, the ablation study, the with/without-ORPL comparison, geospatial localisation and efficiency. The chapter closes with our analysis and a comparison with the baseline and the literature.
+
+\section{Experimental Setup}
+The Potsdam experiments were run in VS Code notebooks on a laptop with an NVIDIA GeForce RTX 4050 Laptop GPU (6\,GB), using PyTorch 2 with CUDA 12 and automatic mixed precision. The Vaihingen experiments used the same code on Google Colab with an NVIDIA Tesla T4. Training is deterministic for a given seed (fixed Python, NumPy and PyTorch seeds, deterministic cuDNN). The key hyperparameters are listed in Table~\ref{tab:hparams}; they are identical for both datasets and all ratios.
+
+\begin{table}[!htbp]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Training configuration shared by all main experiments.}
+\label{tab:hparams}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Setting & Value & Setting & Value\\
+\midrule
+Patch size / batch & $256^2$ / 6 (+6 unlabelled) & Optimiser (student) & AdamW, lr $6\times10^{-4}$, wd $10^{-4}$\\
+LR schedule & one-cycle (15\% warm-up) & Optimiser (discriminator) & Adam, lr $10^{-4}$, $\beta=(0.5,0.999)$\\
+SSL epochs & up to 50 $\times$ 300 steps & Early stopping & patience 8, min.\ 20 epochs\\
+Supervised twin & $\geq$ same number of steps & EMA decay $\alpha$ & 0.999 (weights + BN)\\
+Loss weights & Dice 0.5, edge 0.3, offset 0.3 & $\lambda_u$ / $\lambda_{\text{geo}}$ / $\lambda_{\text{adv}}$ & 1.0 / 0.5 / 0.005\\
+$\tau$ / $\tau_{\min}$ & 0.85 / 0.60 & ORPL band / max offset & $5\times5$ / 8\,px\\
+CutMix probability & 0.5 & Gate warm-up & 3 epochs\\
+Deformable attention & 2 blocks, 8 heads, 4 points & Output stride & 16\\
+Seeds & 42, 43, 44 (paired) & Test-time aug.\ & horizontal + vertical flips\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Datasets:}
+The datasets and their preparation are described in Section~3.2.2 and Table~\ref{tab:datasets}. To summarise: Potsdam provides 4,598 patches from 38 orthophotos and Vaihingen 1,046 patches from 16 areas, and both are split by whole orthophoto or area into 70/15/15\% train/validation/test patches. Figure~\ref{fig:vhsplit} shows the Vaihingen split. Test and validation areas are entirely separate, and only the blue patches inside the training areas keep their labels in the 10:90 setting.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.6\textwidth]{vh_split.jpg}
+\caption[Vaihingen area split for the 10:90 setting]{Vaihingen area split for the 10:90 setting. Each cell is one $256\times256$ patch (23\,m). Red: test areas; green: validation areas; orange: unlabelled training patches; blue: labelled training patches.}
+\label{fig:vhsplit}
+\end{figure}
+
+\section{Evaluation Metrics:}
+Let $n_{ij}$ be the confusion matrix (true class $i$, predicted $j$) over all test pixels, $C$ the number of classes and $N$ the number of pixels.
+\begin{itemize}
+  \item \textbf{Overall accuracy} $\mathrm{OA}=\sum_i n_{ii}/N$ and Cohen's \textbf{kappa} $\kappa=(\mathrm{OA}-p_e)/(1-p_e)$ with chance agreement $p_e=\sum_i n_{i\cdot}n_{\cdot i}/N^2$.
+  \item \textbf{Intersection over union} per class $\mathrm{IoU}_i=n_{ii}/(n_{i\cdot}+n_{\cdot i}-n_{ii})$; \textbf{mIoU} is its mean over classes; \textbf{FWIoU} weights it by class frequency. mIoU is our primary metric because it treats rare classes such as cars as equal to large ones.
+  \item \textbf{F1} per class $2PR/(P+R)$ with precision $P=n_{ii}/n_{\cdot i}$ and recall $R=n_{ii}/n_{i\cdot}$; \textbf{mF1} is the class mean.
+  \item \textbf{Boundary F1 (BF1)}~\cite{csurka2013bf}: the boundary pixels of the prediction and of the ground truth (3$\times$3 class-change band) are matched with a 2-pixel tolerance (20\,cm on Potsdam); BF1 is the harmonic mean of the resulting boundary precision and recall over the whole test set. It reacts to outline quality, which mIoU largely ignores.
+  \item \textbf{Object-level F1 and centroid error}: connected regions are matched one-to-one per class at IoU $\geq0.5$ on the mosaicked test orthophotos; the error is the mean centroid distance of matched pairs in metres.
+  \item \textbf{Expected calibration error (ECE)}~\cite{guo2017calib}: the gap between confidence and accuracy over 15 confidence bins.
+  \item \textbf{Paired bootstrap}~\cite{efron1993bootstrap}: test tiles (and seeds) are resampled 2,000 times; the mIoU gain of the semi-supervised model over its paired baseline is recomputed each time, giving a 95\% confidence interval and the probability that the gain is $\leq0$.
+\end{itemize}
+
+\section{Experimental Design}
+\textbf{Baseline methods.} Comparing a new semi-supervised method with numbers copied from other papers would mix up the effect of the method with differences in splits, resolution and backbone. Our main baseline is therefore the \emph{supervised twin}: exactly the same 12.56\,M-parameter network, same data split, same seed and same augmentation of the labelled tiles, trained only on the labelled tiles for at least as many optimiser steps as the semi-supervised run. Any difference between the two can be attributed to the use of unlabelled data through our SSL design. The ablation variants (Section~\ref{sec:ablation}) then act as additional controlled baselines. Variant A5 (RGB only), A6 (simple concatenation) and A7 (no deformable attention) correspond to removing each of our architectural changes relative to the BROIE design.
+
+The model for testing is chosen by the best validation mIoU of the EMA teacher. The test set is touched exactly once per model.
+
+\subsection{Experimental Scenarios:}
+\begin{itemize}
+  \item \textbf{Main experiments:} 2 datasets $\times$ 3 label ratios (10:90, 30:70, 50:50) $\times$ 3 paired seeds $\times$ \{supervised twin, \ours\}, i.e.\ 36 full training runs.
+  \item \textbf{Ablations:} nine variants (A0--A8) on Potsdam at all three ratios and on Vaihingen at 10:90, with a reduced budget (15 epochs $\times$ 300 steps, seed 42).
+  \item \textbf{ORPL diagnostics:} at every epoch, pseudo-label accuracy (overall and inside the band), the number of pixels fixed and broken by ORPL, and offset cosine similarity, all measured on 128 unlabelled tiles whose hidden labels are used \emph{only} for diagnosis. After training we repeat the measurement with ground-truth (oracle) offsets.
+  \item \textbf{Geospatial evaluation:} mosaics of the six Potsdam test orthophotos and the three Vaihingen test areas.
+\end{itemize}
+
+\subsection{Parameter Tuning:}
+We did not run a grid search, because it would have multiplied the compute budget and risked tuning on the test set. Hyperparameters were fixed on Potsdam 10:90 using the validation split and then reused unchanged everywhere. The choices that changed during development, each made because a diagnostic showed a specific failure, were:
+(i) the ORPL band was widened from $3\times3$ to $5\times5$ because most wrong pseudo-labels lay 2--3\,px from the boundary;
+(ii) a cosine term was added to the offset loss because offsets had the right length but random direction;
+(iii) the EMA teacher was made to average BatchNorm statistics too, which removed a slow start of the teacher;
+(iv) class-adaptive thresholds replaced a fixed $\tau$, which had left cars almost without pseudo-labels;
+(v) a zero-initialised full-resolution head was added to recover thin structures lost at output stride 16.
+The batch size of 6 was set by GPU memory.
+
+\section{Results}
+
+\subsection{Main quantitative results}
+Tables~\ref{tab:main_pd} and~\ref{tab:main_vh} give the test results with flip TTA, as mean $\pm$ standard deviation over three seeds. Figure~\ref{fig:resratio} shows mIoU against the label ratio, and Table~\ref{tab:boot} gives the paired-bootstrap confidence intervals.
+
+\begin{table}[!htbp]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\caption[ISPRS Potsdam test results (3 seeds, TTA)]{ISPRS Potsdam test results (6 held-out orthophotos, 726 patches; TTA; mean $\pm$ std over 3 seeds). Best per ratio in bold.}
+\label{tab:main_pd}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+Ratio & Model & mIoU & OA & mF1 & Kappa & FWIoU & BF1\\
+\midrule
+\multirow{2}{*}{10:90} & Supervised twin & .6798{\scriptsize$\pm$.0032} & .8500{\scriptsize$\pm$.0048} & .7925{\scriptsize$\pm$.0025} & .8029{\scriptsize$\pm$.0063} & .7484{\scriptsize$\pm$.0071} & .6548{\scriptsize$\pm$.0140}\\
+ & \ours & \best{.7089}{\scriptsize$\pm$.0029} & \best{.8710}{\scriptsize$\pm$.0024} & \best{.8129}{\scriptsize$\pm$.0020} & \best{.8302}{\scriptsize$\pm$.0032} & \best{.7787}{\scriptsize$\pm$.0036} & \best{.6979}{\scriptsize$\pm$.0039}\\
+\midrule
+\multirow{2}{*}{30:70} & Supervised twin & .7065{\scriptsize$\pm$.0035} & .8664{\scriptsize$\pm$.0024} & .8127{\scriptsize$\pm$.0024} & .8245{\scriptsize$\pm$.0034} & .7724{\scriptsize$\pm$.0050} & .6903{\scriptsize$\pm$.0019}\\
+ & \ours & \best{.7222}{\scriptsize$\pm$.0013} & \best{.8789}{\scriptsize$\pm$.0016} & \best{.8235}{\scriptsize$\pm$.0006} & \best{.8408}{\scriptsize$\pm$.0020} & \best{.7908}{\scriptsize$\pm$.0023} & \best{.7146}{\scriptsize$\pm$.0064}\\
+\midrule
+\multirow{2}{*}{50:50} & Supervised twin & .7109{\scriptsize$\pm$.0065} & .8689{\scriptsize$\pm$.0050} & .8154{\scriptsize$\pm$.0056} & .8282{\scriptsize$\pm$.0063} & .7782{\scriptsize$\pm$.0058} & .6975{\scriptsize$\pm$.0055}\\
+ & \ours & \best{.7271}{\scriptsize$\pm$.0032} & \best{.8816}{\scriptsize$\pm$.0014} & \best{.8274}{\scriptsize$\pm$.0030} & \best{.8445}{\scriptsize$\pm$.0017} & \best{.7958}{\scriptsize$\pm$.0015} & \best{.7186}{\scriptsize$\pm$.0065}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htbp]
+\centering\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\caption[ISPRS Vaihingen test results (3 seeds, TTA)]{ISPRS Vaihingen test results (3 held-out areas, 246 patches; TTA; mean $\pm$ std over 3 seeds). Six-class mIoU; clutter is absent from the test areas, so the five-class mIoU equals six-class mIoU $\times\,6/5$ (last column).}
+\label{tab:main_vh}
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+Ratio & Model & mIoU & OA & mF1 & Kappa & FWIoU & BF1 & mIoU$_5$\\
+\midrule
+\multirow{2}{*}{10:90} & Supervised twin & .5293{\scriptsize$\pm$.0128} & .8127{\scriptsize$\pm$.0049} & .6397{\scriptsize$\pm$.0112} & .7511{\scriptsize$\pm$.0065} & .6902{\scriptsize$\pm$.0071} & .4470{\scriptsize$\pm$.0269} & .6351\\
+ & \ours & \best{.5965}{\scriptsize$\pm$.0023} & \best{.8505}{\scriptsize$\pm$.0024} & \best{.6922}{\scriptsize$\pm$.0016} & \best{.8013}{\scriptsize$\pm$.0032} & \best{.7457}{\scriptsize$\pm$.0034} & \best{.5564}{\scriptsize$\pm$.0025} & \best{.7158}\\
+\midrule
+\multirow{2}{*}{30:70} & Supervised twin & .5903{\scriptsize$\pm$.0035} & .8462{\scriptsize$\pm$.0021} & .6880{\scriptsize$\pm$.0025} & .7955{\scriptsize$\pm$.0026} & .7382{\scriptsize$\pm$.0034} & .5430{\scriptsize$\pm$.0104} & .7084\\
+ & \ours & \best{.6009}{\scriptsize$\pm$.0008} & \best{.8554}{\scriptsize$\pm$.0003} & \best{.6952}{\scriptsize$\pm$.0005} & \best{.8078}{\scriptsize$\pm$.0004} & \best{.7524}{\scriptsize$\pm$.0003} & \best{.5542}{\scriptsize$\pm$.0009} & \best{.7211}\\
+\midrule
+\multirow{2}{*}{50:50} & Supervised twin & .5893{\scriptsize$\pm$.0110} & .8474{\scriptsize$\pm$.0046} & .6869{\scriptsize$\pm$.0084} & .7973{\scriptsize$\pm$.0061} & .7406{\scriptsize$\pm$.0061} & \best{.5431}{\scriptsize$\pm$.0192} & .7071\\
+ & \ours & \best{.5990}{\scriptsize$\pm$.0031} & \best{.8550}{\scriptsize$\pm$.0028} & \best{.6939}{\scriptsize$\pm$.0020} & \best{.8073}{\scriptsize$\pm$.0037} & \best{.7511}{\scriptsize$\pm$.0045} & .5335{\scriptsize$\pm$.0036} & \best{.7188}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{res_vs_ratio.pdf}
+\caption[Test mIoU of the supervised twin and \ours{} at each label ratio]{Test mIoU of the supervised twin and \ours{} at each label ratio (TTA, mean $\pm$ std over 3 seeds). Numbers above the bars are the paired-bootstrap mIoU gains in points.}
+\label{fig:resratio}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Paired bootstrap of the mIoU gain (2,000 resamples over test tiles $\times$ seeds) and per-seed gains (TTA, points).}
+\label{tab:boot}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Dataset & Ratio & Mean gain & 95\% CI & $P(\text{gain}\le0)$ & \makecell{Per-seed gains\\(42 / 43 / 44)} & BF1 gain\\
+\midrule
+\multirow{3}{*}{Potsdam} & 10:90 & \textbf{+2.91} & [+2.46, +3.35] & 0.000 & +2.90 / +3.02 / +2.82 & +4.31\\
+ & 30:70 & +1.57 & [+1.16, +1.97] & 0.000 & +1.30 / +1.99 / +1.41 & +2.43\\
+ & 50:50 & +1.62 & [+1.16, +2.11] & 0.000 & +2.05 / +0.86 / +1.96 & +2.11\\
+\midrule
+\multirow{3}{*}{Vaihingen} & 10:90 & \textbf{+6.73} & [+6.13, +8.44] & 0.000 & +8.35 / +5.39 / +6.44 & +10.94\\
+ & 30:70 & +1.06 & [+0.75, +1.49] & 0.000 & +0.75 / +1.26 / +1.18 & +1.12\\
+ & 50:50 & +0.98 & [+0.65, +1.39] & 0.000 & +2.48 / $-$0.03 / +0.48 & $-$0.96\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Per-class results}
+Table~\ref{tab:perclass} breaks the gain down by class. On Potsdam every class improves at every ratio. The largest gains at 10:90 are for impervious surfaces (+3.6), buildings (+3.4) and low vegetation (+4.3); clutter remains the hardest class. On Vaihingen the most striking change is for cars, whose IoU rises from 0.43 to 0.62 at 10:90 (+18.8 points). With only 62 labelled patches the supervised twin sees very few cars, while the unlabelled tiles contain many.
+
+\begin{table}[!htbp]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\caption[Per-class test IoU]{Per-class test IoU, supervised twin $\rightarrow$ \ours{} (TTA). Potsdam: seed 42; Vaihingen: mean over 3 seeds (clutter absent from the Vaihingen test areas).}
+\label{tab:perclass}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+Dataset & Ratio & Impervious & Building & Low veg. & Tree & Car & Clutter\\
+\midrule
+\multirow{3}{*}{Potsdam} & 10:90 & .754$\to$\textbf{.790} & .859$\to$\textbf{.893} & .660$\to$\textbf{.703} & .704$\to$\textbf{.726} & .792$\to$\textbf{.809} & .291$\to$\textbf{.313}\\
+ & 30:70 & .792$\to$\textbf{.805} & .884$\to$\textbf{.902} & .711$\to$\textbf{.727} & .738$\to$\textbf{.744} & .809$\to$\textbf{.817} & .326$\to$\textbf{.342}\\
+ & 50:50 & .788$\to$\textbf{.807} & .889$\to$\textbf{.911} & .695$\to$\textbf{.726} & .740$\to$\textbf{.746} & .808$\to$\textbf{.812} & .307$\to$\textbf{.347}\\
+\midrule
+\multirow{3}{*}{Vaihingen} & 10:90 & .714$\to$\textbf{.772} & .825$\to$\textbf{.873} & .547$\to$\textbf{.615} & .662$\to$\textbf{.704} & .428$\to$\textbf{.616} & --\\
+ & 30:70 & .759$\to$\textbf{.775} & .865$\to$\textbf{.879} & .610$\to$\textbf{.627} & .700$\to$\textbf{.710} & .608$\to$\textbf{.615} & --\\
+ & 50:50 & .762$\to$\textbf{.774} & .870$\to$\textbf{.876} & .617$\to$\textbf{.626} & .694$\to$\textbf{.710} & .592$\to$\textbf{.608} & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{pd_perclass.jpg}\\[2pt]
+\includegraphics[width=\textwidth]{vh_perclass.jpg}
+\caption[Per-class IoU and confusion matrices at 10:90]{Per-class IoU (left, label = gain) and row-normalised confusion matrix of \ours{} (right) at 10:90. Top: Potsdam; bottom: Vaihingen. The main residual confusions are low vegetation vs.\ tree and clutter vs.\ impervious surfaces.}
+\label{fig:perclass}
+\end{figure}
+
+\subsection{Qualitative results}
+Figure~\ref{fig:qual} shows test patches from the Potsdam 10:90 run, the same tiles for both models (not hand-picked for our method). The semi-supervised model removes most of the false building and clutter blobs that the supervised twin produces on bare ground (fourth row), straightens building and road outlines, and recovers the car in the third row with a cleaner shape. Errors that remain are concentrated along object borders and in the clutter class, whose labels are themselves inconsistent. Figure~\ref{fig:saer} shows what the SAER head predicts internally. The confidence map drops exactly at object borders, the edge branch traces the outlines, and the offset field on the boundary points into the regions, which is what ORPL relies on. The bottom row of Figure~\ref{fig:saer} shows that the deformable-attention heads sample context far outside a local window, along the structures the query belongs to.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{pd_qual_10_90.jpg}
+\caption[Qualitative Potsdam test results at 10:90 (seed 42)]{Qualitative Potsdam test results at 10:90 (seed 42). Columns: image, ground truth, supervised twin, \ours{} (per-tile mIoU in the titles) and the remaining errors of \ours{} in red.}
+\label{fig:qual}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{pd_saer_heads.jpg}
+\\[4pt]\includegraphics[width=0.78\textwidth]{pd_defatt.jpg}
+\caption[Enhanced SAER outputs and deformable-attention sampling points]{Top: Enhanced SAER outputs on Potsdam test tiles at the 20th, 50th and 80th percentile of tile mIoU (input, segmentation, confidence, normalised entropy, edge prediction $E$, offset magnitude $|O|$ and the offset field on the boundary). Bottom: deformable-attention sampling points for three query positions ($\star$; colour = head, size = weight), which spread along the road and the building rather than staying in a fixed window.}
+\label{fig:saer}
+\end{figure}
+
+
+\subsection{Training dynamics}
+Figure~\ref{fig:dyn} tracks the semi-supervised run over epochs. The teacher's validation mIoU overtakes the supervised twin's best value within about five epochs and keeps rising. Pseudo-label accuracy climbs from 0.73 to 0.88 overall and from 0.45 to 0.62 inside the boundary band. The share of reliable pseudo-label pixels grows to over 90\%. The discriminator keeps its accuracy on fake maps high, while its gate stays close to 1 (0.97--0.98). It therefore acts as a mild re-weighting rather than a hard filter.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{pd_training_diag.jpg}
+\caption[Potsdam 10:90 training diagnostics for three seeds]{Potsdam 10:90 training diagnostics for three seeds: teacher validation mIoU (dotted line = supervised best), pseudo-label accuracy overall and inside the band (dotted raw, solid ORPL), pixels fixed/broken by ORPL, validation offset cosine, discriminator accuracy, share of reliable pixels, mean gate and unsupervised losses.}
+\label{fig:dyn}
+\end{figure}
+
+\subsection{Ablation study}
+\label{sec:ablation}
+Each ablation removes or adds one component relative to the full model, with everything else fixed (15 epochs $\times$ 300 steps, seed 42, TTA). The budget is roughly a third of the main runs, so absolute numbers are lower than in Table~\ref{tab:main_pd}, and differences below about 0.5 points are within the seed-to-seed spread we measured in the main experiments (std 0.1--0.7 points).
+
+\begin{table}[!htbp]
+\centering\small
+\setlength{\tabcolsep}{3.2pt}
+\caption[Ablation study: test mIoU / BF1]{Ablation study: test mIoU / BF1 (reduced budget, seed 42). A4 is the full model. Bold: best per column.}
+\label{tab:ablation}
+\begin{tabular}{@{}lp{4.4cm}cccc@{}}
+\toprule
+ID & Variant & Potsdam 10:90 & Potsdam 30:70 & Potsdam 50:50 & Vaihingen 10:90\\
+\midrule
+A0 & supervised only & .6792 / .649 & .7091 / .680 & \best{.7188} / \best{.697} & .4999 / .389\\
+A1 & A0 + strong augmentation & .6852 / .662 & .7032 / .677 & .7175 / .696 & .4991 / .373\\
+A2 & SSL: EMA teacher + CutMix & .7010 / .677 & .7128 / .686 & .7103 / .679 & .5746 / .502\\
+A3 & A2 + ORPL & .7005 / .676 & .7143 / .689 & .7108 / .684 & .5745 / .503\\
+A4 & A3 + gate, pseudo edge/offset (full) & .6999 / .675 & .7139 / \best{.690} & .7114 / .685 & \best{.5749} / \best{.504}\\
+A5 & full, RGB stream only & .6891 / .664 & .7062 / .678 & .7063 / .675 & .5638 / .498\\
+A6 & full, concatenation instead of MCF & .7023 / .675 & \best{.7153} / .689 & .7112 / .688 & .5703 / .499\\
+A7 & full, no deformable attention & .7019 / .673 & \best{.7153} / \best{.691} & .7157 / .689 & .5709 / .496\\
+A8 & full, without ORPL & \best{.7033} / \best{.678} & .7129 / .687 & .7123 / .682 & n/a\\
+\midrule
+ & Parameters (M) & \multicolumn{4}{l}{A0--A4, A8: 12.56; \ A5: 7.74; \ A6: 11.57; \ A7: 10.77}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{ablation_bars.pdf}
+\caption[Ablation gains in test mIoU relative to A0]{Ablation gains in test mIoU relative to the supervised variant A0 (points; reduced budget, seed 42, TTA). A8 was not run for Vaihingen.}
+\label{fig:ablation}
+\end{figure}
+
+Four findings stand out:
+\begin{enumerate}
+  \item \textbf{Semi-supervision is the main source of gain when labels are scarce.} At 10:90, going from A0 to A2 adds +2.2 points on Potsdam and +7.5 on Vaihingen. Strong augmentation alone (A1) gives at most +0.6.
+  \item \textbf{The NIR stream is the most reliable architectural component.} Removing it (A5) costs 1.1, 0.8 and 0.5 points on Potsdam and 1.1 points on Vaihingen relative to the full model. This is the only removal that hurts in all four settings.
+  \item \textbf{MCF and deformable attention are not separable from noise at this budget.} Replacing MCF by concatenation (A6) or removing deformable attention (A7) changes mIoU by $-0.5$ to $+0.4$ points, with no consistent sign. On Vaihingen both removals cost about 0.4--0.5 points; on Potsdam they do not. We therefore do \emph{not} claim a measured benefit for these two blocks yet.
+  \item \textbf{With 50\% labels, the short ablation budget is too short for SSL.} All SSL variants fall slightly below A0 at 50:50 after 15 epochs, while in the full 50-epoch runs SSL beats the supervised twin by +1.6 points (Table~\ref{tab:boot}). With many labels, the unlabelled loss needs more steps before it pays off.
+\end{enumerate}
+
+\subsection{With and without ORPL}
+\label{sec:orpl_results}
+ORPL is the novel part of this project, so we analyse it on three levels: final test accuracy, pseudo-label quality during training, and the upper bound with perfect offsets.
+
+\textbf{Effect on test accuracy.} Table~\ref{tab:orpl_test} isolates ORPL in two ways: A4 vs.\ A8 (the full model with and without ORPL) and A3 vs.\ A2 (SSL with and without ORPL, no gate). The effect on mIoU is between $-0.34$ and $+0.15$ points, i.e.\ zero within noise. Boundary F1 moves by $-0.31$ to $+0.48$ points. It improves in five of the seven comparisons but not consistently.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Effect of ORPL on the test set (reduced budget, seed 42, TTA; differences in points).}
+\label{tab:orpl_test}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Comparison & Setting & mIoU without & mIoU with & $\Delta$mIoU & $\Delta$BF1\\
+\midrule
+\multirow{3}{*}{A8 $\rightarrow$ A4 (full model)} & Potsdam 10:90 & .7033 & .6999 & $-$0.34 & $-$0.31\\
+ & Potsdam 30:70 & .7129 & .7139 & +0.10 & +0.25\\
+ & Potsdam 50:50 & .7123 & .7114 & $-$0.09 & +0.32\\
+\midrule
+\multirow{4}{*}{A2 $\rightarrow$ A3 (SSL, no gate)} & Potsdam 10:90 & .7010 & .7005 & $-$0.05 & $-$0.19\\
+ & Potsdam 30:70 & .7128 & .7143 & +0.15 & +0.28\\
+ & Potsdam 50:50 & .7103 & .7108 & +0.05 & +0.48\\
+ & Vaihingen 10:90 & .5746 & .5745 & $-$0.01 & +0.09\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------------
+% PLACEHOLDER for the Vaihingen full-budget runs WITHOUT ORPL (noORPL notebooks,
+% 3 seeds). When those runs finish, fill in the numbers and uncomment this table.
+% ---------------------------------------------------------------------------
+% \begin{table}[!htbp]
+% \centering\small
+% \caption[Vaihingen, full budget, 3 seeds (TTA)]{Vaihingen, full budget, 3 seeds (TTA): \ours{} with vs.\ without ORPL.}
+% \label{tab:orpl_vh_full}
+% \begin{tabular}{@{}lcccc@{}}
+% \toprule
+% Ratio & mIoU without ORPL & mIoU with ORPL & BF1 without & BF1 with\\
+% \midrule
+% 10:90 & x.xxxx & .5965 & x.xxxx & .5564\\
+% 30:70 & x.xxxx & .6009 & x.xxxx & .5542\\
+% 50:50 & x.xxxx & .5990 & x.xxxx & .5335\\
+% \bottomrule
+% \end{tabular}
+% \end{table}
+
+\textbf{Effect on pseudo-labels.} Inside the training loop the picture is clearer (Table~\ref{tab:orpl_diag}). On every dataset and ratio, ORPL fixes more boundary pixels than it breaks: 1.18 to 1.48 fixed pixels per broken pixel on Potsdam. Pseudo-label accuracy inside the band rises by 0.11 to 0.37 points. Because the band is only a few percent of all pixels, overall pseudo-label accuracy moves by just 0.01--0.03 points, too little to change the student's final mIoU.
+
+\begin{table}[!htbp]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\caption{ORPL diagnostics at the last training epoch (full runs, mean over 3 seeds; hidden labels of 128 unlabelled tiles used only for measurement).}
+\label{tab:orpl_diag}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+Dataset & Ratio & \makecell{Band acc.\\raw} & \makecell{Band acc.\\ORPL} & \makecell{Fixed /\\broken px} & \makecell{Offset\\cosine} & \makecell{Offset\\EPE (px)} & \makecell{Pixels\\kept}\\
+\midrule
+\multirow{3}{*}{Potsdam} & 10:90 & .6187 & .6198 & 6412 / 5419 & .415 & 1.50 & 93.7\%\\
+ & 30:70 & .6211 & .6242 & 8317 / 5633 & .433 & 1.48 & 90.5\%\\
+ & 50:50 & .6211 & .6244 & 8774 / 6082 & .436 & 1.48 & 89.6\%\\
+\midrule
+\multirow{3}{*}{Vaihingen} & 10:90 & .5522 & .5544 & -- & .264 & -- & --\\
+ & 30:70 & .5588 & .5625 & -- & .274 & -- & --\\
+ & 50:50 & .5499 & .5533 & -- & .289 & -- & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Upper bound with oracle offsets.} The decisive experiment replaces the learned offsets with offsets computed from the hidden ground truth and runs ORPL on the same teacher predictions (Table~\ref{tab:oracle}). With oracle offsets, boundary-band accuracy jumps by \textbf{9.9 to 10.6 points} on Potsdam and 10.1 points on Vaihingen, and overall pseudo-label accuracy by about one point. With learned offsets the gain is 0.2--0.5 points. ORPL as a mechanism therefore works: if the offsets were right, it would repair about a quarter of the wrong boundary pseudo-labels. The bottleneck is the offset head. Its predictions agree with the true direction only moderately (cosine 0.41--0.44 on Potsdam, 0.26--0.29 on Vaihingen) and are on average 1.5\,px off.
+
+\begin{table}[!htbp]
+\centering\small
+\caption[Pseudo-label accuracy of the EMA teacher on unlabelled diagnostic tiles]{Pseudo-label accuracy of the EMA teacher on unlabelled diagnostic tiles: raw argmax vs.\ ORPL with learned offsets vs.\ ORPL with ground-truth (oracle) offsets (seed 42).}
+\label{tab:oracle}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+ & & \multicolumn{3}{c}{All pixels} & \multicolumn{3}{c}{Inside $5\times5$ boundary band}\\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+Dataset & Ratio & raw & learned & oracle & raw & learned & oracle\\
+\midrule
+\multirow{3}{*}{Potsdam} & 10:90 & .8758 & .8760 & .8861 & .6109 & .6133 & \textbf{.7094}\\
+ & 30:70 & .8700 & .8703 & .8808 & .6175 & .6202 & \textbf{.7230}\\
+ & 50:50 & .8820 & .8825 & .8923 & .6074 & .6120 & \textbf{.7108}\\
+Vaihingen & 50:50 & .8780 & .8784 & .8871 & .5498 & .5532 & \textbf{.6508}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{pd_orpl_action.jpg}
+\caption[ORPL on an unlabelled Potsdam tile]{ORPL on an unlabelled Potsdam tile. Top: image, teacher confidence, raw pseudo-mask, $5\times5$ boundary band, offset field (zoom) and rectified pseudo-label. Bottom: pixels changed by ORPL, reliability $W$, discriminator gate $G$, final weight, kept pseudo-label (black = dropped) and the hidden ground truth (diagnostic only).}
+\label{fig:orplaction}
+\end{figure}
+
+
+\subsection{Geospatial localisation}
+Table~\ref{tab:loc} reports object-level results on the mosaicked test areas. On Potsdam, \ours{} raises object F1 at every ratio (+6.0, +4.8 and +3.0 points) and matches 60--160 more of the 4,592 ground-truth objects. The mean centroid error falls from 0.60\,m to 0.53\,m at 10:90. On Vaihingen, object F1 improves strongly at 10:90 (+13.3 points) and at 50:50 (+4.9) and is unchanged at 30:70. Buildings and cars, the classes most often needed as discrete objects, are matched best: on Potsdam at 10:90, building object F1 rises from 0.62 to 0.75 and car F1 from 0.90 to 0.93. Figure~\ref{fig:polygons} shows the exported polygons in geographic coordinates.
+
+\begin{table}[!htbp]
+\centering\small
+\caption[Object-level localisation on mosaicked test areas]{Object-level localisation on mosaicked test areas (regions $\geq$250\,px matched at IoU $\geq0.5$). Potsdam: 4,592 GT objects, seed 42; Vaihingen: 967 GT objects, seed 42.}
+\label{tab:loc}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+ & & \multicolumn{3}{c}{Supervised twin} & \multicolumn{3}{c}{\ours}\\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+Dataset & Ratio & Obj.\ P / R & Obj.\ F1 & Centroid err. & Obj.\ P / R & Obj.\ F1 & Centroid err.\\
+\midrule
+\multirow{3}{*}{Potsdam} & 10:90 & .501 / .578 & .537 & 0.60\,m & .581 / .613 & \textbf{.597} & \textbf{0.53\,m}\\
+ & 30:70 & .540 / .608 & .572 & 0.55\,m & .608 / .631 & \textbf{.619} & \textbf{0.53\,m}\\
+ & 50:50 & .554 / .615 & .583 & \textbf{0.518\,m} & .598 / .629 & \textbf{.613} & 0.525\,m\\
+\midrule
+\multirow{3}{*}{Vaihingen} & 10:90 & .314 / .392 & .349 & 0.94\,m & .423 / .560 & \textbf{.482} & \textbf{0.86\,m}\\
+ & 30:70 & -- & \textbf{.459} & -- & -- & .456 & 0.8\,m\\
+ & 50:50 & -- & .433 & -- & -- & \textbf{.483} & 0.8\,m\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{pd_polygons.jpg}
+\caption{Exported ROI polygons in WGS-84 (latitude/longitude), ground truth (left) vs.\ \ours{} (right), polygons merged across tile borders, for Potsdam test orthophoto 2\_14 (121 patches, true UTM-derived coordinates).}
+\label{fig:polygons}
+\end{figure}
+
+\subsection{Efficiency and calibration}
+\begin{table}[!htbp]
+\centering\small
+\caption{Model size, speed and calibration (Potsdam on RTX 4050 Laptop GPU; Vaihingen on Tesla T4).}
+\label{tab:eff}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & Potsdam 10:90 & Potsdam 30:70 & Potsdam 50:50\\
+\midrule
+Generator / discriminator parameters & \multicolumn{3}{c}{12.56\,M / 0.67\,M}\\
+Inference time per $256^2$ tile & 6.0\,ms & 5.9\,ms & 9.3\,ms\\
+Training time per seed (supervised / SSL) & 0.30\,h / 1.70\,h & 0.72\,h / 2.20\,h & 0.98\,h / 2.23\,h\\
+Peak GPU memory (supervised / SSL) & \multicolumn{3}{c}{2.0\,GB / 3.9\,GB}\\
+ECE of \ours{} & 0.076 & 0.062 & 0.035\\
+\midrule
+Vaihingen 10:90 (T4) & \multicolumn{3}{l}{5.8\,ms per tile; 0.07\,h supervised / 0.85\,h SSL per seed}\\
+\bottomrule
+\end{tabular}
+\end{table}
+The model fits comfortably on a laptop GPU, and inference on a full $3000\times3000$ Potsdam orthophoto (121 tiles) takes about one second. Semi-supervised training costs roughly 2--6 times the supervised twin's wall time, because each step processes an extra unlabelled batch, a teacher pass and a discriminator update. Calibration improves as labels increase (ECE from 0.076 to 0.035), so the model's confidence values become more trustworthy with more labels.
+
+\section{Analysis of Results}
+\textbf{The semi-supervised design works, and works best when labels are scarce.} All six dataset--ratio combinations show a positive mIoU gain whose 95\% interval excludes zero. The gain is largest at 10:90 (+2.9 on Potsdam, +6.7 on Vaihingen), exactly where unlabelled data has the most to contribute. On Potsdam at 10:90, \ours{} with 315 labelled patches (0.709) matches the supervised twin trained on 1,573 labelled patches at 50:50 (0.711, within one standard deviation). Five times fewer labels give practically the same accuracy. On Vaihingen, \ours{} at 10:90 (0.597) already exceeds the supervised twin at 30:70 and 50:50 (0.590 and 0.589).
+
+\textbf{Gains appear where they matter for mapping.} Boundary F1 rises more than mIoU (+4.3 vs.\ +2.9 points on Potsdam at 10:90; +10.9 vs.\ +6.7 on Vaihingen), and object F1 rises with it. The model therefore does not merely paint the interiors of regions better; it also gets their outlines and their count right, which is what a GIS layer needs. In five of the six settings the standard deviation across seeds also shrinks, by a factor of 2--5 (e.g.\ Vaihingen 10:90 mIoU std 0.0128 $\rightarrow$ 0.0023). Semi-supervision makes training more stable, not only more accurate.
+
+\textbf{Where the gain comes from.} The ablation attributes most of the improvement to the semi-supervised machinery (EMA teacher, strong views, CutMix, class-adaptive thresholds) and to the NIR stream. NDVI and NIR separate exactly the classes RGB confuses (low vegetation, tree, impervious surfaces), and removing the spectral stream is the only change that hurts everywhere. The more elaborate fusion (MCF) and deformable attention do not show a measurable advantage at the reduced ablation budget. Their effect, if any, is smaller than seed-to-seed variation.
+
+\textbf{ORPL: a sound idea held back by its input.} The oracle experiment shows that rectifying boundary pseudo-labels along boundary-to-interior offsets could correct about ten points of band accuracy. The learned offsets realise only a few percent of that potential, and the final effect on mIoU is nil. Two reasons explain the gap. First, offsets are learned only on the labelled tiles and only near boundaries, so the offset head receives far less supervision than the segmentation head. Second, at 10\,cm GSD most uncertain pixels are 1--3\,px from the boundary, about the same as the 1.5\,px end-point error of the offsets themselves. The offsets thus need to be precise to the pixel to help.
+
+\section{Observations:}
+\begin{itemize}
+  \item \textbf{Diminishing returns with more labels.} The gain drops from 2.9 to about 1.6 points on Potsdam and from 6.7 to about 1 point on Vaihingen once 30\% of tiles are labelled, consistent with the SSL literature.
+  \item \textbf{Anomaly at Vaihingen 50:50.} The mean gain is +0.98 points, but one seed gives $-0.03$ and boundary F1 drops by about one point. The tile bootstrap reports a narrow interval because it resamples tiles, not training runs. With only three test areas and 311 labelled patches, the Vaihingen high-label setting is the least reliable of our six results.
+  \item \textbf{Vaihingen 30:70 object F1} is flat (0.459 vs.\ 0.456) despite a pixel-level gain. The extra correct pixels mostly enlarge already-matched objects rather than creating new matches.
+  \item \textbf{Clutter stays hard.} Its IoU stays at 0.31--0.35 on Potsdam: the class mixes very different objects (bins, containers, construction material) and is inconsistently labelled.
+  \item \textbf{The discriminator behaves as a soft prior.} Its gate averages 0.97--0.98. It hardly removes pixels, which is consistent with A3 and A4 being within 0.1 points of each other.
+  \item \textbf{Statistical significance.} Every main gain has $P(\text{gain}\le0)=0.000$ under the paired bootstrap, and all nine Potsdam per-seed gains are positive (+0.86 to +3.02 points).
+\end{itemize}
+
+\section{Comparative Analysis}
+\textbf{Against the baseline BROIE design.} We could not re-train the original BROIE code under our protocol within Phase~I, and its published experiments use different datasets and a binary ROI task, so a direct number-to-number comparison would be misleading. Table~\ref{tab:vsbroie} therefore compares the two designs on their properties and, where possible, uses our controlled ablations as stand-ins for the BROIE choices. The RGB-only variant (A5) corresponds to BROIE's single-stream input and is 0.5--1.1 points below the full model in mIoU. The supervised twin represents the gain our pseudo-labelling pipeline delivers over using labels alone (+1.0 to +6.7 points).
+
+\begin{table}[!htbp]
+\centering\small
+\caption[Baseline BROIE vs.\ \ours{}]{Baseline BROIE vs.\ \ours{}: design comparison and measured evidence from our controlled experiments.}
+\label{tab:vsbroie}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{3.8cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule
+Aspect & BROIE~\cite{broie} & \ours{} (ours) & Evidence in this report\\
+\midrule
+Input & RGB & RGB + NIR + NDVI/NDWI (Potsdam); IRRG + NDVI + height (Vaihingen) & A5 vs.\ A4: $-$0.5 to $-$1.1 mIoU without NIR\\
+Encoder / fusion & single EfficientNet U-Net & two EfficientNet-B0 streams, MCF at 5 scales & A6 vs.\ A4: within noise\\
+Attention & local channel + spatial (CBAM-like) & coordinate + 2 deformable attention blocks & A7 vs.\ A4: within noise\\
+Boundary head & SAER: mask + edge & sequential edge $\to$ gated seg.\ $\to$ offsets, full-res head & offsets feed ORPL\\
+Pseudo-labels & confidence $\tau$ + patch discriminator & EMA teacher, class-adaptive $\tau_c$, ORPL, image-cond.\ gate & SSL gain +1.0 to +6.7 mIoU\\
+Task & binary ROI masks & 6-class land cover & Tables~\ref{tab:main_pd}, \ref{tab:main_vh}\\
+Output & raster mask & GeoTIFF + WGS-84 GeoJSON / Shapefile / CSV & object F1 up to +13.3 pts\\
+Evaluation & single benchmark runs & 3 paired seeds, bootstrap CI, 9-way ablation & Tables~\ref{tab:boot}, \ref{tab:ablation}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Against the literature.} The semi-supervised methods in Table~\ref{tab:litsurvey} that use Potsdam or Vaihingen (MUCA, DWL, CSSP, Xin et al.) evaluate RGB input with random-patch or official-tile splits, typically with larger backbones than ours. Unlike them, our method (i) uses the NIR channel, (ii) evaluates on whole held-out orthophotos, so no neighbouring pixels leak between train and test, (iii) reports seed variance and confidence intervals, and (iv) adds geospatial and object-level outputs that none of them provide. Our absolute mIoU values are not directly comparable with theirs for the reasons given in Section~2.1.1, and harmonising the protocol to the official ISPRS tiles for a like-for-like comparison is part of the Phase~II plan. Relative to the fully supervised fusion networks (MFMINet, MDANet), our model reaches its accuracy with 10--50\% of the labels and 12.6\,M parameters, about half the size of a ResNet-50 backbone alone.

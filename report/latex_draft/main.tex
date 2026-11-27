@@ -1,0 +1,237 @@
+%% =====================================================================
+%%  Project Report - Phase I (23AID498)
+%%  An Enhanced BROIE Framework for Semi-Supervised ROI Extraction using
+%%  Multispectral Fusion and Advanced Attention with Geospatial Localization
+%%  Team 13, Amrita Vishwa Vidyapeetham, Amritapuri
+%%
+%%  Compile on Overleaf with pdfLaTeX (Menu -> Compiler -> pdfLaTeX).
+%%  Main file: main.tex     Bibliography: references.bib (BibTeX)
+%% =====================================================================
+\documentclass[11pt,a4paper,oneside]{report}
+
+%% ---------- fonts (Carlito = metric clone of Calibri, as in the template) ----------
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \IfFileExists{carlito.sty}{\usepackage[sfdefault,lf]{carlito}}{\usepackage[scaled]{helvet}\renewcommand{\familydefault}{\sfdefault}}
+\else
+  \usepackage{fontspec}
+  \setmainfont{Carlito}\setsansfont{Carlito}
+  \renewcommand{\familydefault}{\sfdefault}
+\fi
+\usepackage{amsmath,amssymb,bm}
+
+%% ---------- page layout ----------
+\usepackage[a4paper,top=2.4cm,bottom=2.4cm,left=2.4cm,right=2.4cm]{geometry}
+\usepackage{setspace}
+\setstretch{1.1}
+\setlength{\parskip}{3pt}
+\usepackage{fancyhdr}
+\pagestyle{plain}
+
+%% ---------- figures, tables, lists ----------
+\usepackage{microtype}
+\usepackage{graphicx}
+\graphicspath{{figs/}}
+\usepackage{float}
+\usepackage{booktabs,multirow,tabularx,array,makecell,longtable}
+\usepackage[font=small,labelfont=bf,skip=4pt]{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\setlist{itemsep=1pt,topsep=3pt,parsep=0pt}
+\usepackage[table]{xcolor}
+\definecolor{amritared}{RGB}{165,0,68}
+\definecolor{lightgray}{RGB}{242,242,242}
+\definecolor{ourblue}{RGB}{31,79,209}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,calc,shapes.geometric}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,frame=single,columns=fullflexible,
+        keywordstyle=\color{ourblue}\bfseries,commentstyle=\color{gray},language=Python,
+        showstringspaces=false,xleftmargin=4pt,xrightmargin=4pt,aboveskip=6pt,belowskip=6pt}
+\usepackage[hidelinks]{hyperref}
+
+%% ---------- chapter / section styling to match the template ----------
+\usepackage{titlesec}
+\titleformat{\chapter}[display]{\bfseries\huge}{\chaptertitlename\ \thechapter}{18pt}{\Huge}
+\titlespacing*{\chapter}{0pt}{30pt}{28pt}
+\titleformat{\section}{\bfseries\Large}{\thesection}{1em}{}
+\titleformat{\subsection}{\bfseries\large}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\bfseries\normalsize}{\thesubsubsection}{1em}{}
+\titlespacing*{\section}{0pt}{14pt}{6pt}
+\titlespacing*{\subsection}{0pt}{10pt}{4pt}
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{2}
+
+\usepackage{tocloft}
+\renewcommand{\cftchapfont}{\bfseries}
+\renewcommand{\cftchappagefont}{\bfseries}
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+\renewcommand{\contentsname}{Contents}
+\renewcommand{\cfttoctitlefont}{\Huge\bfseries}
+\renewcommand{\cftloftitlefont}{\Huge\bfseries}
+\renewcommand{\cftlottitlefont}{\Huge\bfseries}
+\setlength{\cftbeforetoctitleskip}{30pt}
+\setlength{\cftbeforeloftitleskip}{30pt}
+\setlength{\cftbeforelottitleskip}{30pt}
+
+%% ---------- handy macros ----------
+\newcommand{\ours}{Enhanced BROIE}
+\newcommand{\orpl}{ORPL}
+\newcommand{\pts}{\,pts}
+\newcommand{\best}[1]{\textbf{#1}}
+
+%% ---------- details that appear on the title / bonafide pages ----------
+\newcommand{\projtitle}{An Enhanced BROIE Framework for Semi-Supervised ROI Extraction using Multispectral Fusion and Advanced Attention with Geospatial Localization}
+\newcommand{\submonth}{November 2026}
+\newcommand{\guide}{Akshara Preethy Byju}
+\newcommand{\coordinator}{$<$Coordinator name here$>$}      % <-- fill in
+\newcommand{\coorddesig}{$<$Designation$>$}                 % <-- fill in
+\newcommand{\reviewer}{$<$Reviewer's name here$>$}         % <-- fill in
+\newcommand{\revdesig}{$<$Designation$>$}                   % <-- fill in
+
+\begin{document}
+
+%% =====================================================================
+%%  TITLE PAGE
+%% =====================================================================
+\begin{titlepage}
+\centering
+\vspace*{0.6cm}
+{\Large\bfseries \MakeUppercase{\projtitle}\par}
+\vspace{1.3cm}
+{\large A PROJECT REPORT\par}
+\vspace{0.25cm}
+{\large Submitted in partial fulfillment for the Degree of\par
+Bachelor of Technology under the\par
+School of Computing\par}
+\vspace{1.0cm}
+{\normalsize Submitted by\par}
+\vspace{0.3cm}
+\begin{tabular}{l@{\hspace{1.6cm}}l}
+\toprule
+Register No & Names of Students\\
+\midrule
+AM.AI.U4AID23035 & Chitta Rushik Rohan\\
+AM.AI.U4AID23039 & Gopika V\\
+AM.AI.U4AID23052 & Nithya Anvitha Thumma\\
+\bottomrule
+\end{tabular}
+\vfill
+\includegraphics[width=0.52\textwidth]{amrita_logo.png}\par
+\vspace{0.5cm}
+{\normalsize DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING\par}
+\vspace{0.2cm}
+{\Large\bfseries AMRITA VISHWA VIDYAPEETHAM\par}
+\vspace{0.2cm}
+{\large Amritapuri Campus (INDIA)\par}
+\vspace{0.4cm}
+{\Large \submonth\par}
+\end{titlepage}
+
+%% =====================================================================
+%%  BONAFIDE CERTIFICATE
+%% =====================================================================
+\thispagestyle{empty}
+\begin{center}
+{\large Department of Computer Science and Engineering\par}
+\vspace{0.15cm}
+{\LARGE\bfseries AMRITA \ VISHWA \ VIDYAPEETHAM\par}
+\vspace{0.15cm}
+{\large AMRITAPURI CAMPUS\par}
+\vspace{1.2cm}
+\includegraphics[width=0.42\textwidth]{amrita_logo.png}\par
+\vspace{1.5cm}
+{\LARGE\bfseries BONAFIDE \ CERTIFICATE\par}
+\end{center}
+\vspace{0.6cm}
+\noindent This is to certify that this is a bonafide record of the project presented by the students whose names are given below during Project Phase I (23AID498) in partial fulfilment of the requirements of the degree of Bachelor of Technology in Artificial Intelligence and Data Science.
+
+\vspace{1.0cm}
+\begin{center}
+\begin{tabular}{l@{\hspace{1.6cm}}l}
+Roll No & Names of Students\\
+\midrule
+AM.AI.U4AID23035 & Chitta Rushik Rohan\\
+AM.AI.U4AID23039 & Gopika V\\
+AM.AI.U4AID23052 & Nithya Anvitha Thumma\\
+\end{tabular}
+\end{center}
+
+\vspace{1.4cm}
+\noindent\guide\\(Project Guide)
+
+\vspace{1.0cm}
+\noindent\coordinator\\(Project Coordinator)\\\coorddesig
+
+\vspace{0.6cm}
+\hfill\begin{tabular}{r}\reviewer\\(Reviewer)\\\revdesig\end{tabular}
+\clearpage
+
+%% =====================================================================
+%%  FRONT MATTER (roman page numbers)
+%% =====================================================================
+\pagenumbering{roman}
+\setcounter{page}{1}
+\tableofcontents
+\clearpage
+
+\chapter*{Acknowledgements}
+\addcontentsline{toc}{chapter}{Acknowledgements}
+We are deeply grateful to our guide, \guide, Department of Computer Science and Engineering, for giving us a problem that was close to her own research and for trusting us to build on it. Her questions during every review pushed us to test our ideas honestly instead of only reporting the numbers that looked good, and that habit shaped this report more than anything else.
+
+We thank the project coordinator and the review panel for their comments on the literature survey and the system design, which helped us narrow a broad idea into experiments we could actually finish within one semester. We are also thankful to the Department of Computer Science and Engineering and to Amrita Vishwa Vidyapeetham, Amritapuri, for the academic environment and the facilities that supported this work.
+
+We acknowledge the International Society for Photogrammetry and Remote Sensing (ISPRS) and the German Society for Photogrammetry, Remote Sensing and Geoinformation (DGPF) for making the Potsdam and Vaihingen benchmark data publicly available, and the developers of PyTorch, torchvision, rasterio, Shapely and GeoPandas, on whose open-source tools our implementation rests.
+
+Finally, we thank our families and friends for their patience during the long nights when the models were training and the laptops were too hot to touch.
+
+\vspace{1.2cm}
+\hfill\begin{tabular}{r}
+CHITTA RUSHIK ROHAN\\
+GOPIKA V\\
+NITHYA ANVITHA THUMMA
+\end{tabular}
+\clearpage
+
+\cleardoublepage
+\phantomsection
+\addcontentsline{toc}{chapter}{List of figures}
+\listoffigures
+\clearpage
+
+\phantomsection
+\addcontentsline{toc}{chapter}{List of tables}
+\listoftables
+\clearpage
+
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+\input{chapters/abstract}
+\clearpage
+
+%% =====================================================================
+%%  MAIN MATTER
+%% =====================================================================
+\pagenumbering{arabic}
+\setcounter{page}{1}
+\input{chapters/ch1_introduction}
+\input{chapters/ch2_literature}
+\input{chapters/ch3_proposed}
+\input{chapters/ch4_results}
+\input{chapters/ch5_conclusion}
+
+\appendix
+\input{chapters/appendix}
+
+\cleardoublepage
+\phantomsection
+\addcontentsline{toc}{chapter}{References}
+\renewcommand{\bibname}{References}
+\bibliographystyle{ieeetr}
+{\footnotesize\setstretch{1.1}\bibliography{references}}
+
+\end{document}

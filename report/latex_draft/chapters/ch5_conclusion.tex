@@ -1,0 +1,50 @@
+\chapter{Conclusion and Scope for further Research}
+\label{ch:conclusion}
+
+\section*{Conclusion}
+This project set out to make the BROIE idea of boundary-aware, semi-supervised, adversarially checked ROI extraction work with the full set of bands an aerial sensor provides, with long-range context, and with output that a GIS can use. The resulting framework, \ours, combines a dual-stream EfficientNet-B0 encoder with multi-scale cross-fusion, coordinate and deformable attention, a sequential edge--segmentation--offset head, an EMA teacher with class-adaptive thresholds and a discriminator gate, our Offset-Rectified Pseudo-Labels, and a geospatial export module, all in 12.56\,M parameters that train on a laptop GPU.
+
+Evaluated with whole-orthophoto splits, three paired seeds and bootstrap confidence intervals, the framework improves on its supervised twin in all six settings. The gains are +2.91, +1.57 and +1.62 mIoU points on Potsdam and +6.73, +1.06 and +0.98 on Vaihingen at 10, 30 and 50\% labels. Boundary F1 and object-level F1 improve along with mIoU, and with 10\% labels the model matches the supervised network trained on five times as many labelled patches. The ablation identifies the semi-supervised machinery and the near-infrared stream as the dependable sources of this gain. The heavier fusion and attention blocks are not yet distinguishable from noise at the ablation budget. ORPL raises pseudo-label accuracy inside the boundary band and fixes more pixels than it breaks. The oracle experiment shows it could recover about ten points of band accuracy, but with the offsets the network currently learns, its effect on final accuracy is negligible. We consider this an honest and useful outcome: it validates the mechanism, locates the bottleneck precisely, and tells us what Phase~II must fix.
+
+\section*{Scope for further research (Phase II)}
+\begin{enumerate}
+  \item \textbf{Better offsets for ORPL.} Train the offset branch at full resolution with its own light decoder, supervise it with distance-transform targets on all pixels rather than only the band, add an equivariance consistency loss on unlabelled tiles, and allow iterative rectification once offset cosine exceeds a threshold. The oracle bound tells us exactly how much there is to gain.
+  \item \textbf{Complete the with/without-ORPL study on Vaihingen.} The full-budget runs without ORPL at all three ratios have been prepared (separate notebooks, same seeds and splits) and will give a three-seed comparison to match Potsdam.
+  \item \textbf{Longer and multi-seed ablations} to decide, with confidence intervals, whether MCF and deformable attention earn their parameters, or whether a lighter design is preferable.
+  \item \textbf{Protocol alignment and wider data.} Report on the official ISPRS test tiles for a like-for-like comparison with published methods, and add a satellite-scale multispectral dataset and a cross-city transfer experiment (train on Potsdam, test on Vaihingen).
+  \item \textbf{Deployment.} Tile-streaming inference on full orthophotos, uncertainty maps exported alongside the polygons, and a small QGIS plug-in front end.
+\end{enumerate}
+
+\section*{Work completed in Phase I}
+\begin{table}[!htbp]
+\centering\small
+\caption{Timeline of Phase I.}
+\label{tab:timeline}
+\begin{tabular}{@{}p{2.6cm}p{12cm}@{}}
+\toprule
+Period (2026) & Work done\\
+\midrule
+July & Problem definition, literature survey of 15 core papers, research questions and gaps.\\
+August & System design: modules, data flow, preprocessing pipeline, labelled/unlabelled split strategy; initial project submission.\\
+September & Reproduction of the BROIE building blocks (EfficientNet U-Net, SAER, PatchGAN) and first multispectral prototypes; data engineering and patch caches.\\
+October & Dual-stream encoder with MCF, coordinate and deformable attention, Enhanced SAER with offsets, ORPL v1--v3 with diagnostics, unit tests, geospatial export.\\
+November & Final runs: Potsdam and Vaihingen at 10:90, 30:70, 50:50 with 3 seeds each; nine-variant ablations; oracle analysis; report.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section*{Publication plan}
+\begin{table}[!htbp]
+\centering\small
+\caption{Planned publications.}
+\label{tab:pubplan}
+\begin{tabular}{@{}p{3.2cm}p{4.6cm}p{6.6cm}@{}}
+\toprule
+Target & Type & Content and status\\
+\midrule
+IEEE IGARSS 2027 (or M2GARSS) & 4-page conference paper & \ours{} with the Potsdam and Vaihingen results of this report and the ORPL oracle analysis framed as a diagnostic contribution. Draft after Phase~I review.\\
+IEEE GRSL / IEEE JSTARS & Letter or journal article & Full study after Phase~II: improved offsets, ORPL gains, official-tile comparison, cross-city transfer, third dataset.\\
+INDICON / national venue & Conference paper (fallback) & Geospatial localisation pipeline and object-level evaluation as an applied contribution.\\
+\bottomrule
+\end{tabular}
+\end{table}

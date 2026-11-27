@@ -1,0 +1,41 @@
+\chapter{Introduction}
+\label{ch:intro}
+
+\section{Background}
+Aerial and satellite sensors now record the ground at a few centimetres per pixel. At that scale a single orthophoto of a town shows individual cars, the outline of every roof and the edge of every lawn. Turning such an image into a map of \emph{regions of interest} (ROIs), meaning labelled areas of buildings, roads, trees, low vegetation or vehicles, is the starting point for urban planning, damage assessment after floods or earthquakes, tree-cover audits and the upkeep of cadastral and road databases. In computer vision terms the task is semantic segmentation: every pixel receives one class label.
+
+Deep encoder--decoder networks such as FCN~\cite{fcn} and U-Net~\cite{unet} handle this task well when they are trained on enough annotated data. Annotation is the bottleneck. Drawing class boundaries pixel by pixel over a $6000\times6000$ orthophoto takes hours of expert time, and the work has to be repeated for every new city, sensor or season. \emph{Semi-supervised learning} (SSL) offers a way out. A model learns from a small labelled set together with a much larger unlabelled set, usually by generating its own \emph{pseudo-labels} for the unlabelled images and training on the reliable parts of them~\cite{pseudolabel,meanteacher,fixmatch}.
+
+Two other trends shape this project. First, most aerial cameras record a near-infrared (NIR) band in addition to red, green and blue. Healthy vegetation reflects strongly in NIR, so indices built from it, such as the Normalised Difference Vegetation Index (NDVI)~\cite{rouse1974ndvi} and the Normalised Difference Water Index (NDWI)~\cite{mcfeeters1996ndwi}, separate grass, trees, bare soil and sealed surfaces that look alike in RGB. Second, attention has moved from local channel and spatial re-weighting, such as CBAM~\cite{cbam}, towards mechanisms that look across the whole image. Deformable attention~\cite{deformabledetr} is an efficient example: each pixel learns a few far-away sampling locations instead of attending everywhere.
+
+This project starts from BROIE~\cite{broie}, a boundary-aware semi-supervised adversarial framework for ROI extraction developed by our guide and colleagues. BROIE combines a U-Net generator with an EfficientNet encoder, a Segmentation and Edge Refinement (SAER) module that predicts a mask and its edges, a confidence filter on pseudo-labels and a patch discriminator. We keep this philosophy (few labels, explicit boundaries, adversarial checking of pseudo-labels) and extend it in the directions described below.
+
+\section{Problem Addressed}
+BROIE and most semi-supervised remote-sensing segmenters share three limitations that matter in practice.
+\begin{enumerate}
+  \item \textbf{RGB-only input.} The NIR band and the indices derived from it are discarded, even though they are the most direct physical evidence for separating vegetation from man-made surfaces. When labels are scarce, the network has to learn from RGB texture alone what a single spectral ratio would have told it.
+  \item \textbf{Local attention.} CBAM-style attention re-weights channels and pixels using information from a small neighbourhood. Large, irregular or fragmented objects, such as a long road partly hidden by trees or a building complex split by shadows, need context from far across the tile.
+  \item \textbf{No link to geography.} The output is a raster mask in image coordinates. A planner needs vector polygons in a map coordinate system that can be opened in QGIS or ArcGIS and checked against other layers.
+\end{enumerate}
+A fourth, less visible problem concerns pseudo-labels near boundaries. The teacher network is least confident and least accurate in the few pixels around every object edge, and these are exactly the pixels that decide boundary quality. Confidence thresholds simply discard them, so the student never receives a training signal where it needs one most.
+
+\section{Motivation}
+The broad goal of the project is a semi-supervised ROI extraction system that needs few labels, uses all the bands the sensor provides, captures long-range context, keeps boundaries sharp and delivers results directly usable in a GIS. The specific objectives for Phase~I were:
+\begin{itemize}
+  \item reproduce the BROIE design principles (EfficientNet U-Net generator, SAER, PatchGAN, confidence filtering) in a clean, configurable PyTorch implementation;
+  \item add a second spectral stream and a multi-scale cross-fusion block so that NIR information is used at every resolution;
+  \item replace local attention at the bottleneck with coordinate attention and deformable attention;
+  \item design a pseudo-label repair step for boundary pixels (ORPL) and measure honestly whether it helps;
+  \item export predictions as georeferenced rasters and vector polygons and evaluate them at the object level;
+  \item evaluate everything with paired seeds, confidence intervals and ablations on two public benchmarks at three label ratios.
+\end{itemize}
+Our personal motivation was simple. During the literature survey we saw many papers reporting a single run with a fraction-of-a-point gain. We wanted a study where every claim could be traced to a controlled experiment, including the claims about our own idea.
+
+\section{Scope of the Study/Project}
+\textbf{Included.} Multi-class semantic segmentation (six ISPRS classes: impervious surfaces, building, low vegetation, tree, car, clutter) of very high-resolution aerial orthophotos. We use two datasets: ISPRS Potsdam (RGB+NIR, 5\,cm, true UTM georeference) and ISPRS Vaihingen (IR-R-G + nDSM, 9\,cm). Each is tested under 10:90, 30:70 and 50:50 labelled-to-unlabelled splits of the training tiles. The scope covers model design, semi-supervised training, ablation, geospatial export (GeoTIFF, GeoJSON, Shapefile, CSV) and object-level localisation metrics.
+
+\textbf{Excluded.} Satellite datasets with coarser resolution, synthetic-aperture radar, change detection and real-time deployment are outside the scope of Phase~I. A third benchmark was considered in the system-design stage but dropped to fit the semester's compute and time budget. Results on it are therefore not reported. Vaihingen tiles carry no map georeference in the distributed files, so absolute coordinates for Vaihingen are approximate (shapes and relative positions are exact). Potsdam coordinates are true.
+
+\textbf{Division of work.} The Potsdam pipeline, the ORPL design and the common code base were developed by Chitta Rushik Rohan. The Vaihingen experiments were run with the same code base by Gopika V and Nithya Anvitha Thumma. Literature survey, system design and documentation were shared.
+
+\textbf{Organisation of the report.} Chapter~\ref{ch:lit} reviews existing research and tools, describes the baseline BROIE framework and states the research gaps and our contributions. Chapter~\ref{ch:proposed} presents the proposed framework: datasets, preprocessing, network architecture, the ORPL algorithm, the training procedure and the geospatial module. Chapter~\ref{ch:results} describes the experimental protocol and reports quantitative, qualitative, ablation and localisation results, followed by analysis and a comparison with the baseline and the literature. Chapter~\ref{ch:conclusion} concludes and outlines Phase~II and our publication plan. Appendix~\ref{app:code} lists the key parts of the implementation.
